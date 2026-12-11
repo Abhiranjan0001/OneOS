@@ -78,6 +78,7 @@ object OneiosSystem {
         Profiles.ID_S_8850,
         Profiles.ID_S_8850_JP,
         Profiles.ID_S_9965,
+        Profiles.ID_TAB_S9,
         Profiles.ID_A56,
         Profiles.ID_A55,
     )
@@ -105,6 +106,7 @@ object OneiosSystem {
      */
     fun notThisPhoneNote(profile: PhoneProfile?, hostDevice: HostDeviceRow? = null): String? =
         hostDevice?.note?.takeIf { it.isNotBlank() } ?: when (profile?.id) {
+            Profiles.ID_TAB_S9 -> "The Galaxy Tab S9 Wi-Fi (SM-X710 / gts9wifi / SM8550) has an experimental hosted-only profile targeting iPadOS 27 (iPad17,3 / j820ap) with S Pen support and KGSL-SVM/2D fallback. Boot, display, and return to One UI are unverified on hardware; takeover is not supported."
             Profiles.ID_A56 -> "On the Galaxy A56 this app makes and starts iOS 16.5 (20F66), not iOS 27; this path has not run on an A56 yet. A return that fails restarts the phone into One UI."
             Profiles.ID_A55 -> "The Galaxy A55 uses a OneiOS runtime with the galaxy-a55 profile and iOS 16.5 (20F66). The contributor reported boot and brightness on SM-A556E. This app and runtime combination still needs a hardware retest."
             null, Profiles.ID_S_ULTRA_8650 -> null

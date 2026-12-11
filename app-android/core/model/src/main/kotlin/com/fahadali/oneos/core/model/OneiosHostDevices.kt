@@ -24,14 +24,15 @@ import java.net.URL
  * and the cache are unit tested on the JVM; only [fetch] itself needs a network.
  */
 object OneiosHostDevices {
-    /** The OneiOS repo the manifest is fetched from ([OneiosReleases.REPO]'s main branch, the committed file). */
-    const val REPO = OneiosReleases.REPO
+    /** The OneiOS fork repo and branch serving the committed `devices.json` manifest. */
+    const val REPO = "Abhiranjan0001/OneiOS"
+    const val BRANCH = "tab-s9-ipados"
 
     /** The committed manifest's path in the repo (OneiOS's root; the oneios-phone guard test keeps it in step). */
     const val REMOTE_PATH = "devices.json"
 
     /** Where the committed manifest is served from. */
-    const val REMOTE_URL = "https://raw.githubusercontent.com/$REPO/main/$REMOTE_PATH"
+    const val REMOTE_URL = "https://raw.githubusercontent.com/$REPO/$BRANCH/$REMOTE_PATH"
 
     /** The fetch's connect and read timeouts: a few seconds, so a stuck network never holds a screen's data. */
     const val TIMEOUT_MS = 5_000

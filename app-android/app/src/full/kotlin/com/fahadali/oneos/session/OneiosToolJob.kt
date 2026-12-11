@@ -311,7 +311,8 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
      * the runtime's `kernels[]` 24B156 path and the 27.2.1 profile's kernelcache, into the stage's `kb-24B156/`.
      */
     private fun kernelUpdate(app: Context, st: OneiosStatus): OneiosKernelUpdate? {
-        val build = OneiosImageChoice.kernelBuildOf(st.image?.build ?: OneiosImageChoice.IOS_27.build)
+        val profile = OneiosJob.phoneProfile(app)
+        val build = OneiosImageChoice.kernelBuildOf(profile, st.image?.build ?: OneiosImageChoice.IOS_27.build)
         val kb = try {
             OneiosJob.kbInputs(st, build)
         } catch (e: Exception) {
@@ -320,11 +321,11 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
         }
         val kernel = OneiosJob.stagedKernel(app, st, build)
         OneiosManifests.updateProblem(st.image?.build, kb, kernel != null)?.let { problem(it); return null }
-        val profile = OneiosImageChoice.ipswProfileOf(build) ?: run {
+        val ipswProfile = OneiosImageChoice.ipswProfileOf(build) ?: run {
             problem("this OneOS knows no IPSW profile for $build, whose kernelcache the update fetches: update OneOS")
             return null
         }
-        return OneiosKernelUpdate(S, kb, kernel!!.path, OneiosImageChoice.kbDirOf(build), profile)
+        return OneiosKernelUpdate(S, kb, kernel!!.path, OneiosImageChoice.kbDirOf(build), ipswProfile, OneiosImageChoice.kernelcacheMemberOf(build))
     }
 
     /**

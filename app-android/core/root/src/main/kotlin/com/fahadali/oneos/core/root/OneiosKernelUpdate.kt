@@ -38,6 +38,8 @@ class OneiosKernelUpdate(
     private val kbDir: String = OneiosTool.KB,
     /** The IPSW profile whose kernelcache member step 1 fetches ([OneiosImageChoice.ipswProfileOf] of [kb]'s build). */
     private val ipswProfile: String = OneiosTool.IPSW_PROFILE,
+    /** The IPSW kernelcache member name to decode (`kernelcache.release.v54`, or `kernelcache.release.ipad17` on Tab S9 iPadOS). */
+    private val kernelcacheMember: String = OneiosTool.KERNELCACHE_MEMBER,
 ) {
     /** The Apple build this update pairs: the staged set's kernel build. */
     val build: String get() = kb.build
@@ -224,7 +226,7 @@ class OneiosKernelUpdate(
 
             if (stopped()) return cancelled(OneiosTool.Cmd.IM4P)
             phase(Phase.DECODE)
-            val (decodeCmd, decodeKeys) = OneiosTool.kernelcacheDecodeRequest(stage)
+            val (decodeCmd, decodeKeys) = OneiosTool.kernelcacheDecodeRequest(stage, kernelcacheMember)
             val decoded = tool(decodeCmd, decodeKeys)
             if (decoded.end != OneiosToolFlow.End.OK) return ended(decodeCmd, decoded)
             val got = (decoded.result?.get("sha256") as? String)?.lowercase()
