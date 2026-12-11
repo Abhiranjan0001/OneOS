@@ -320,7 +320,7 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
             return null
         }
         val kernel = OneiosJob.stagedKernel(app, st, build)
-        OneiosManifests.updateProblem(st.image?.build, kb, kernel != null)?.let { problem(it); return null }
+        OneiosManifests.updateProblem(st.image?.build, kb, kernel != null, profile)?.let { problem(it); return null }
         val ipswProfile = OneiosImageChoice.ipswProfileOf(build) ?: run {
             problem("this OneOS knows no IPSW profile for $build, whose kernelcache the update fetches: update OneOS")
             return null

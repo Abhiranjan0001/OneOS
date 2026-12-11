@@ -968,6 +968,11 @@ class OneiosTest {
         assertNull(OneiosManifests.kernelProblem("24B156", kb2, kbPin, true))
         assertTrue(OneiosManifests.kernelProblem("24B156", kb2, null, true)!!.contains("not staged"))
         assertTrue(OneiosManifests.kernelProblem("24B156", kb2, "5".repeat(64), true)!!.contains("not the 24B156 one"))
+        // Tab S9 iPadOS 27.0.1 (image build 24A446) pairs kb-24A446J820 via Profiles.TAB_S9.
+        val j820 = kb("24A446J820")
+        assertNull(OneiosManifests.updateProblem("24A446", j820, true, Profiles.TAB_S9))
+        assertNull(OneiosManifests.kernelProblem("24A446", j820, kbPin, true, Profiles.TAB_S9))
+        assertTrue(OneiosManifests.updateProblem("24A446", j820, true, Profiles.S_ULTRA_8650)!!.contains("24A446J820"))
     }
 
     @Test

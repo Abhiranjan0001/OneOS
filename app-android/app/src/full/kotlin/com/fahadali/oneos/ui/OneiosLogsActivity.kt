@@ -168,7 +168,7 @@ class OneiosLogsActivity : EdgeToEdgeActivity() {
 
         fun versions(ctx: Context): OneiosBugReport.Versions {
             val st = OneiosJob.state.status
-            val build = st?.image?.build?.let { com.fahadali.oneos.core.model.OneiosImageChoice.kernelBuildOf(it) }
+            val build = st?.image?.build?.let { com.fahadali.oneos.core.model.OneiosImageChoice.kernelBuildOf(OneiosJob.resolvedProfile(), it) }
             val runtimeKernel = if (st != null && build != null) OneiosJob.stagedKernel(ctx, st, build)?.buildId ?: st.runtimeKernel?.buildId else st?.runtimeKernel?.buildId
             return OneiosBugReport.Versions(
                 appName = BuildConfig.VERSION_NAME,

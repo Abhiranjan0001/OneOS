@@ -223,14 +223,16 @@ object OneiosSteps {
         if (!a.idle || st.sessionOpen || i.flow.mark(OneiosFlow.Step.PHONE) == OneiosFlow.Mark.FAILED) return Auto.NONE
         val runtime = st.runtime ?: return Auto.NONE
         fun fresh(x: Auto) = autoKey(x, i, a.latest) !in a.tried
+        // Custom Tab S9 iPadOS builds carry a "-tabs9" runtime version and must never be overwritten by upstream releases.
+        val customTabs9 = runtime.version.contains("tabs9")
         val imageKernel = st.imageKernel?.buildId?.takeIf { it.isNotBlank() && it != "unknown" }
         return when {
             i.tool.builtKc != null && st.image != null && fresh(Auto.ACTIVATE) -> Auto.ACTIVATE
-            a.latest != null && a.latest != runtime.version &&
+            !customTabs9 && a.latest != null && a.latest != runtime.version &&
                 com.fahadali.oneos.core.model.OneiosManifests.versionAtLeast(a.latest, runtime.version) && fresh(Auto.UPDATE_RUNTIME) -> Auto.UPDATE_RUNTIME
-            st.image != null && i.flow.image != OneiosFlow.Check.FAILED && st.runtimeKernel != null && i.expectedKernel != null &&
+            !customTabs9 && st.image != null && i.flow.image != OneiosFlow.Check.FAILED && st.runtimeKernel != null && i.expectedKernel != null &&
                 imageKernel != i.expectedKernel && i.tool.builtKc == null && fresh(Auto.UPDATE_KERNEL) -> Auto.UPDATE_KERNEL
-            a.checkDue -> Auto.CHECK_RUNTIME
+            !customTabs9 && a.checkDue -> Auto.CHECK_RUNTIME
             else -> Auto.NONE
         }
     }

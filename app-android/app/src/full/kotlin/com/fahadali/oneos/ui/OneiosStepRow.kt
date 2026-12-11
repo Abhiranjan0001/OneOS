@@ -193,7 +193,8 @@ internal object OneiosStepRow {
         )
         val st = j.status
         val expected = st?.let { s ->
-            val build = s.image?.build?.let { com.fahadali.oneos.core.model.OneiosImageChoice.kernelBuildOf(it) } ?: com.fahadali.oneos.core.model.OneiosImageChoice.IOS_27.build
+            val build = s.image?.build?.let { com.fahadali.oneos.core.model.OneiosImageChoice.kernelBuildOf(OneiosJob.resolvedProfile(), it) }
+                ?: com.fahadali.oneos.core.model.OneiosImageChoice.IOS_27.build
             OneiosJob.stagedKernel(ctx, s, build)?.buildId
         }
         return OneiosSteps.Input(j.flow, st, job, tool, expected)

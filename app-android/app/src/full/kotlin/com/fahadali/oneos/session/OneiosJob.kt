@@ -303,8 +303,12 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
      * Every image Make iOS image offers on this phone, the recommended one first ([OneiosImageChoice.choicesOf]): iOS
      * 27.2.1 (24B156), recommended, and iOS 27.0.1 (24A446), older, on every phone but the A55 and A56; iOS 16.5 there.
      */
+    /** Cheap UI/thread-safe profile lookup (cached offer profile or Build properties). */
+    fun resolvedProfile(): PhoneProfile? =
+        choiceProfile ?: Profiles.resolve(android.os.Build.MODEL.orEmpty(), android.os.Build.DEVICE.orEmpty(), android.os.Build.SOC_MODEL.orEmpty()).profile
+
     fun imageChoices(): List<OneiosImageChoice> =
-        OneiosImageChoice.choicesOf(choiceProfile ?: Profiles.resolve(android.os.Build.MODEL.orEmpty(), android.os.Build.DEVICE.orEmpty(), android.os.Build.SOC_MODEL.orEmpty()).profile)
+        OneiosImageChoice.choicesOf(resolvedProfile())
 
     private fun offered(app: Context): Boolean =
         runCatching {
@@ -695,7 +699,7 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
             val build = OneiosImageChoice.kernelBuildOf(phoneProfile(app), st.image?.build ?: OneiosImageChoice.IOS_27.build)
             val kb = kbInputs(st, build)
             val kernel = stagedKernel(app, st, build)
-            OneiosManifests.kernelProblem(st.image?.build, kb, st.kbOf(build).kernelcacheSha256, kernel != null)?.let { throw Failed(it) }
+            OneiosManifests.kernelProblem(st.image?.build, kb, st.kbOf(build).kernelcacheSha256, kernel != null, phoneProfile(app))?.let { throw Failed(it) }
             val bid = kernel?.buildId ?: throw Failed("the staged runtime carries no kernel")
             val more = if (build == OneiosImageChoice.IOS_27.build && kernel.path == "kernel/xnu.macho") emptyList() else listOf(OneiosImageChoice.kbDirOf(build), kernel.path)
             val done = must(root(app, OneiosRoot.Verb.FINISH, listOf("kernel", kcSha256.lowercase(java.util.Locale.ROOT), bid) + more))

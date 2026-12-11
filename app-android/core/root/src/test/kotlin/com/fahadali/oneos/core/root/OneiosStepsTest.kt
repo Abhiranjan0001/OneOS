@@ -237,6 +237,14 @@ class OneiosStepsTest {
         assertEquals(OneiosSteps.Auto.NONE, auto(status("stage none"), latest = "0.1.33", due = true))
         // A current kernel and the newest runtime: nothing.
         assertEquals(OneiosSteps.Auto.NONE, auto(ready, latest = "0.1.31"))
+        // Custom Tab S9 runtime skips upstream auto runtime/kernel updates, while still activating a local built kernel.
+        val tabs9Ready = status("stage present", "runtime 0.0.0-tabs9 1 bin/xnuhost 1 0", "kernel runtime $bid xnu-12377.121.6",
+            image, "kernel image $bid ${"b".repeat(64)} 1", "session none never", "outcome none", "ready 1")
+        val tabs9Stale = status("stage present", "runtime 0.0.0-tabs9 1 bin/xnuhost 1 0", "kernel runtime $bid xnu-12377.121.6",
+            image, "kernel image $old ${"a".repeat(64)} 1", "session none never", "outcome none", "ready 1")
+        assertEquals(OneiosSteps.Auto.NONE, auto(tabs9Ready, latest = "0.1.80", due = true))
+        assertEquals(OneiosSteps.Auto.NONE, auto(tabs9Stale, latest = "0.1.80", due = true))
+        assertEquals(OneiosSteps.Auto.ACTIVATE, auto(tabs9Stale, tool = built))
     }
 
     @Test
