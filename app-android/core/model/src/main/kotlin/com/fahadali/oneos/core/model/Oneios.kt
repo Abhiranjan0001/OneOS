@@ -106,7 +106,7 @@ object OneiosSystem {
      */
     fun notThisPhoneNote(profile: PhoneProfile?, hostDevice: HostDeviceRow? = null): String? =
         hostDevice?.note?.takeIf { it.isNotBlank() } ?: when (profile?.id) {
-            Profiles.ID_TAB_S9 -> "Galaxy Tab S9 Wi-Fi (SM-X710) targets iPadOS 27. Use hosted mode by default. Experimental iKernel requires a separate iPad17,3 root before takeover. Display and return to One UI are unverified in native mode."
+            Profiles.ID_TAB_S9 -> "Galaxy Tab S9 Wi-Fi (SM-X710) targets iPadOS 27. Android takeover is selected by default. Experimental iKernel requires a separate iPad17,3 root before takeover. Display and return to One UI are unverified in native mode."
             Profiles.ID_A56 -> "On the Galaxy A56 this app makes and starts iOS 16.5 (20F66), not iOS 27; this path has not run on an A56 yet. A return that fails restarts the phone into One UI."
             Profiles.ID_A55 -> "The Galaxy A55 uses a OneiOS runtime with the galaxy-a55 profile and iOS 16.5 (20F66). The contributor reported boot and brightness on SM-A556E. This app and runtime combination still needs a hardware retest."
             null, Profiles.ID_S_ULTRA_8650 -> null
@@ -140,7 +140,7 @@ object OneiosSystem {
      * S26 Ultra (where YMGPwcca/OneOS's Framework-takeover experiment it comes from ran). The same two rows of OneiOS's
      * host table allow `session-mode=takeover`; the switch asks xnuhost (`--host-info`) before it stops anything.
      */
-    val TAKEOVER_PROFILE_IDS: Set<String> = setOf(Profiles.ID_S_ULTRA_8650, Profiles.ID_S_ULTRA_8850)
+    val TAKEOVER_PROFILE_IDS: Set<String> = setOf(Profiles.ID_S_ULTRA_8650, Profiles.ID_S_ULTRA_8850, Profiles.ID_TAB_S9)
 
     /** The toggle's title and its warning, on the Switch sheet. */
     const val TAKEOVER_TITLE = "Android takeover (faster, experimental)"

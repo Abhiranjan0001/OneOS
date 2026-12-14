@@ -291,6 +291,7 @@ class OneiosTest {
         assertFalse(OneiosSystem.takeoverOfferedOn(Profiles.resolve("SM-S938B", "pa3q", "SM8750").profile))
         assertFalse(OneiosSystem.takeoverOfferedOn(Profiles.resolve("SM-S931B", "pa1q", "SM8750").profile))
         assertFalse(OneiosSystem.takeoverOfferedOn(Profiles.F8U))
+        assertTrue(OneiosSystem.takeoverOfferedOn(Profiles.resolve("SM-X710", "gts9wifi", "SM8550").profile))
         assertFalse(OneiosSystem.takeoverOfferedOn(null))
         assertEquals(listOf("4100", "1"), OneiosSystem.switchArgs(4100, takeover = false))
         assertEquals(listOf("4100", "1", "takeover"), OneiosSystem.switchArgs(4100, takeover = true))

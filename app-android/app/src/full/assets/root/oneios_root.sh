@@ -1863,7 +1863,8 @@ do_switch() {
         SMODE=takeover
         ikernel_bins_ok
     fi
-    # (Exported only for takeover / ikernel: a hosted XNU switch runs with exactly the environment it always had.)
+    # Honour the unchecked X710 toggle even with a previous takeover setting.
+    if [ -z "$SMODE" ] && [ "$(getprop ro.product.model)" = SM-X710 ]; then SMODE=hosted; fi
     [ -z "$SMODE" ] || { ONEIOS_SESSION_MODE=$SMODE; export ONEIOS_SESSION_MODE; }
     [ -z "$ENGINE" ] || { ONEIOS_ENGINE=$ENGINE; export ONEIOS_ENGINE; }
     sync_runtime_scripts

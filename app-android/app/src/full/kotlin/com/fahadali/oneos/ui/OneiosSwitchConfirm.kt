@@ -102,7 +102,7 @@ internal object OneiosSwitchConfirm {
                 ackList.addView(this)
             }
         } else null
-        // The Android takeover: automatic (and locked on) for iKernel; an opt-in toggle for Hosted XNU.
+        // The Android takeover: automatic (and locked on) for iKernel; selectable for XNU, initially checked on SM-X710.
         val takeoverBox = when {
             engine == OneiosEngine.IKERNEL -> (inflater.inflate(R.layout.home_switch_ack, ackList, false) as CheckBox).apply {
                 text = a.getString(R.string.oneios_engine_takeover_auto)
@@ -112,7 +112,7 @@ internal object OneiosSwitchConfirm {
             }
             OneiosJob.takeoverOffered == true -> (inflater.inflate(R.layout.home_switch_ack, ackList, false) as CheckBox).apply {
                 text = "${OneiosSystem.TAKEOVER_TITLE}: ${OneiosSystem.TAKEOVER_WARNING}"
-                isChecked = false
+                isChecked = android.os.Build.MODEL == "SM-X710"
                 ackList.addView(this)
             }
             else -> null
