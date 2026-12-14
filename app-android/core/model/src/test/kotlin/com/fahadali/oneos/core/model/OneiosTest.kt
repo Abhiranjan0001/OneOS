@@ -73,7 +73,7 @@ class OneiosTest {
     fun theS24UltraTheS25sTheS26sAndTheA56AreOfferedOnlyTheS24UltraIsTested() {
         val offered = setOf(
             Profiles.ID_S_ULTRA_8650, Profiles.ID_S_ULTRA_8750, Profiles.ID_S_PLUS_8750, Profiles.ID_S_8750, Profiles.ID_S_8550, Profiles.ID_S_ULTRA_8850,
-            Profiles.ID_S_8850, Profiles.ID_S_8850_JP, Profiles.ID_S_9965, Profiles.ID_A56, Profiles.ID_A55,
+            Profiles.ID_S_8850, Profiles.ID_S_8850_JP, Profiles.ID_S_9965, Profiles.ID_TAB_S9, Profiles.ID_A56, Profiles.ID_A55,
         )
         for (p in Profiles.BUILT_IN) {
             assertEquals(p.id, p.id in offered, OneiosSystem.offeredOn(p))
@@ -246,11 +246,17 @@ class OneiosTest {
         val a56 = OneiosImageChoice.of(Profiles.resolve("SM-A566B", "a56x", "s5e8855").profile)
         assertEquals(OneiosImageChoice("runtime/lib/profiles/ios-16.5-a56.toml", "16.5", "20F66", 5_825_842_914L, 24L shl 30), a56)
         assertTrue(a56.needsKernelcache)
-        for (p in Profiles.BUILT_IN.filter { it.id !in setOf(Profiles.ID_A55, Profiles.ID_A56, Profiles.ID_A35) } + listOf(null)) {
+        for (p in Profiles.BUILT_IN.filter { it.id !in setOf(Profiles.ID_A55, Profiles.ID_A56, Profiles.ID_A35, Profiles.ID_TAB_S9) } + listOf(null)) {
             val c = OneiosImageChoice.of(p)
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, c)
             assertFalse(p?.id, c.needsKernelcache)
         }
+        val tabS9 = OneiosImageChoice.of(Profiles.TAB_S9)
+        assertEquals(OneiosImageChoice.IPADOS_27, tabS9)
+        assertEquals(OneiosTool.IPADOS_27_KERNEL_BUILD, tabS9.kernelBuild)
+        assertEquals("iPadOS 27.0.1 (24A446)", tabS9.title)
+        assertFalse(tabS9.needsKernelcache)
+        assertFalse(tabS9.usesDefaultKernel)
         assertEquals(
             OneiosImageChoice(OneiosTool.IPSW_PROFILE, "27.0.1", "24A446", OneiosTool.MAKE_IMAGE_DOWNLOAD_BYTES, OneiosTool.MAKE_IMAGE_ROOM_BYTES),
             OneiosImageChoice.IOS_27,
@@ -855,7 +861,7 @@ class OneiosTest {
      */
     @Test
     fun everyIos27PhoneOffersBothBuildsTheTestedOneFirst() {
-        for (p in Profiles.BUILT_IN.filter { it.id !in setOf(Profiles.ID_A55, Profiles.ID_A56, Profiles.ID_A35) } + listOf(null)) {
+        for (p in Profiles.BUILT_IN.filter { it.id !in setOf(Profiles.ID_A55, Profiles.ID_A56, Profiles.ID_A35, Profiles.ID_TAB_S9) } + listOf(null)) {
             assertEquals(p?.id, listOf(OneiosImageChoice.IOS_27_2, OneiosImageChoice.IOS_27), OneiosImageChoice.choicesOf(p))
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p))
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p, "24B156"))
@@ -863,6 +869,10 @@ class OneiosTest {
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p, null))
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p, "20F66"))
         }
+        assertEquals(listOf(OneiosImageChoice.IPADOS_27), OneiosImageChoice.choicesOf(Profiles.TAB_S9))
+        assertEquals(OneiosImageChoice.IPADOS_27, OneiosImageChoice.of(Profiles.TAB_S9))
+        assertEquals("24A446J820", OneiosImageChoice.kernelBuildOf(Profiles.TAB_S9, "24A446"))
+        assertEquals("24A446", OneiosImageChoice.kernelBuildOf(Profiles.S_ULTRA_8650, "24A446"))
         val a56 = Profiles.resolve("SM-A566B", "a56x", "s5e8855").profile
         assertEquals(listOf(OneiosImageChoice.IOS_16_5_A56), OneiosImageChoice.choicesOf(a56))
         assertEquals(OneiosImageChoice.IOS_16_5_A56, OneiosImageChoice.of(a56, "24B156"))
@@ -1010,6 +1020,11 @@ class OneiosTest {
         assertNull(OneiosManifests.kernelProblem("24B156", kb2, kbPin, true))
         assertTrue(OneiosManifests.kernelProblem("24B156", kb2, null, true)!!.contains("not staged"))
         assertTrue(OneiosManifests.kernelProblem("24B156", kb2, "5".repeat(64), true)!!.contains("not the 24B156 one"))
+        // Tab S9 iPadOS 27.0.1 (image build 24A446) pairs kb-24A446J820 via Profiles.TAB_S9.
+        val j820 = kb("24A446J820")
+        assertNull(OneiosManifests.updateProblem("24A446", j820, true, Profiles.TAB_S9))
+        assertNull(OneiosManifests.kernelProblem("24A446", j820, kbPin, true, Profiles.TAB_S9))
+        assertTrue(OneiosManifests.updateProblem("24A446", j820, true, Profiles.S_ULTRA_8650)!!.contains("24A446J820"))
     }
 
     @Test

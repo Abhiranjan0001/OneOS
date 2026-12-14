@@ -485,7 +485,8 @@ data class OneiosStatus(
                         kbs = s.kbs + (w[1] to Kb(w[2].takeIf { it != "none" }, w[3].toIntOrNull()?.coerceIn(0, 999) ?: 0)),
                     )
                     "rtkb" -> if (w.size >= 3 && Regex("^[0-9A-Z]{3,20}$").matches(w[1]) && Regex("^[0-9a-f]{64}$").matches(w[2])) {
-                        s = s.copy(runtimeKbs = s.runtimeKbs + (w[1] to OneiosKb(w[1], "iPhone18,2", w[2], "lib/kb/${w[1]}")))
+                        val dev = if (w[1] == com.fahadali.oneos.core.model.OneiosTool.IPADOS_27_KERNEL_BUILD) "iPad17,3" else "iPhone18,2"
+                        s = s.copy(runtimeKbs = s.runtimeKbs + (w[1] to OneiosKb(w[1], dev, w[2], "lib/kb/${w[1]}")))
                     }
                     "engine" -> if (w.size >= 3) s = s.copy(
                         engine = OneiosEngine.of(w[1]),

@@ -78,6 +78,7 @@ object OneiosSystem {
         Profiles.ID_S_8850,
         Profiles.ID_S_8850_JP,
         Profiles.ID_S_9965,
+        Profiles.ID_TAB_S9,
         Profiles.ID_A56,
         Profiles.ID_A55,
     )
@@ -105,6 +106,7 @@ object OneiosSystem {
      */
     fun notThisPhoneNote(profile: PhoneProfile?, hostDevice: HostDeviceRow? = null): String? =
         hostDevice?.note?.takeIf { it.isNotBlank() } ?: when (profile?.id) {
+            Profiles.ID_TAB_S9 -> "Galaxy Tab S9 Wi-Fi (SM-X710) targets iPadOS 27. Use hosted mode by default. Experimental iKernel requires a separate iPad17,3 root before takeover. Display and return to One UI are unverified in native mode."
             Profiles.ID_A56 -> "On the Galaxy A56 this app makes and starts iOS 16.5 (20F66), not iOS 27; this path has not run on an A56 yet. A return that fails restarts the phone into One UI."
             Profiles.ID_A55 -> "The Galaxy A55 uses a OneiOS runtime with the galaxy-a55 profile and iOS 16.5 (20F66). The contributor reported boot and brightness on SM-A556E. This app and runtime combination still needs a hardware retest."
             null, Profiles.ID_S_ULTRA_8650 -> null
@@ -640,7 +642,9 @@ object OneiosManifests {
         kernelcacheSha256: String?,
         /** The staged runtime carries a kernel for that build (`kernel`, or its `kernels[]` entry). */
         runtimeHasKernel: Boolean,
-    ): String? = updateProblem(imageBuild, kb, runtimeHasKernel) ?: when {
+        /** Optional host phone profile so profile-scoped builds (e.g. Tab S9 iPadOS `24A446J820`) pair with the right kb. */
+        profile: PhoneProfile? = null,
+    ): String? = updateProblem(imageBuild, kb, runtimeHasKernel, profile) ?: when {
         kernelcacheSha256 == null -> "Apple's kernelcache is not staged: run Update the kernel, which downloads it from Apple."
         !kernelcacheSha256.equals(kb.kernelcacheSha256, ignoreCase = true) ->
             "The staged kernelcache is not the ${kb.build} one the profile pins: run Update the kernel, which downloads it from Apple."
@@ -654,9 +658,9 @@ object OneiosManifests {
      * [runtimeHasKernel]: the staged runtime carries a kernel for that build (`kernel` for 24A446, its `kernels[]`
      * entry for another one).
      */
-    fun updateProblem(imageBuild: String?, kb: OneiosKb, runtimeHasKernel: Boolean): String? = when {
+    fun updateProblem(imageBuild: String?, kb: OneiosKb, runtimeHasKernel: Boolean, profile: PhoneProfile? = null): String? = when {
         imageBuild == null -> "No iOS image set is staged: import the one you built with OneiOS's scripts."
-        OneiosImageChoice.kernelBuildOf(imageBuild) != kb.build ->
+        OneiosImageChoice.kernelBuildOf(profile, imageBuild) != kb.build ->
             "The prelink inputs pair Apple's build ${kb.build}, but the staged image set is $imageBuild: a kernel built from them must never boot it."
         !runtimeHasKernel && kb.build == OneiosImageChoice.IOS_27.build ->
             "The staged runtime carries no kernel (its runtime.json has no kernel): update the runtime first."

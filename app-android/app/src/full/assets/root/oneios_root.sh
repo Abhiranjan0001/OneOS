@@ -1710,7 +1710,7 @@ do_finish_kernel() {
     [ -f "$STAGE/runtime.conf" ] && mine "$STAGE/runtime.conf" || refuse "no OneiOS runtime is staged"
     if [ -n "$KB_DIR" ]; then
         ib=$(conf "$STAGE/image.conf" build 2>/dev/null)
-        [ "$ib" = "${KB_DIR#kb-}" ] || refuse "the staged image set is ${ib:-unknown}, not ${KB_DIR#kb-}: a kernel built from $KB_DIR must never boot it"
+        [ "$ib" = "${KB_DIR#kb-}" ] || [ "${KB_DIR#kb-}" = "${ib}J820" ] || refuse "the staged image set is ${ib:-unknown}, not ${KB_DIR#kb-}: a kernel built from $KB_DIR must never boot it"
     fi
     out="$STAGE/make-kernel/out"
     kc_check_prebuilt "$out" || refuse "no phone-built kernel is staged in $out: run the kernel build first"
