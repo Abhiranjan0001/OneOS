@@ -12,6 +12,56 @@ import org.junit.Test
  */
 class OneiosToolTest {
     @Test
+    fun chosenSessionsUseOnlyExplicitRedactedLogsForLocalAndTrackerExports() {
+        val a = "xnuhost-1765500000"
+        val b = "xnuhost-1765500010"
+        val archived = OneiosTool.LogSelection.Picked(listOf(a, b))
+        val mixed = OneiosTool.LogSelection.Picked(listOf(OneiosLogs.SESSION, b))
+        assertTrue(archived.hasArchived)
+        assertTrue(mixed.hasArchived)
+        assertFalse(OneiosTool.LogSelection.Latest.hasArchived)
+        assertEquals(listOf("xnuhost-session.log", "$b.log"), mixed.members)
+        for (challenge in listOf(null, OneiosTrackerReport.Challenge("nonce", "sig", "2030-01-01", 1))) {
+            val request = OneiosTool.logBundleRequest(challenge = challenge, selection = archived).second
+            assertEquals(listOf("logs/$a.log", "logs/$b.log"), request["include"])
+            assertFalse(request.containsKey("history_scope"))
+            assertEquals(false, request["include_metrics"])
+            assertEquals(true, request["redact"])
+            val current = OneiosTool.logBundleRequest(challenge = challenge, selection = mixed).second
+            assertEquals(listOf("xnuhost", "logs/$b.log"), current["include"])
+        }
+        for (ids in listOf(emptyList(), listOf(a), listOf(a, a), listOf(a, "switch"), listOf(a, "xnuhost-../x"))) {
+            assertTrue(runCatching { OneiosTool.LogSelection.Picked(ids) }.isFailure)
+        }
+    }
+
+    @Test
+    fun reportHistoryOnlyUsesTheExplicitScopeAndNeverAddsTelemetry() {
+        val challenge = OneiosTrackerReport.Challenge("nonce", "sig", "2030-01-01", 1)
+        val (cmd, last) = OneiosTool.logBundleRequest(challenge = challenge, selection = OneiosTool.LogSelection.Latest)
+        assertEquals(OneiosTool.Cmd.LOG_BUNDLE, cmd)
+        assertEquals("latest", last["history_scope"])
+        assertEquals(true, last["redact"])
+        assertEquals(false, last["include_metrics"])
+        assertEquals("nonce", last["challenge_nonce"])
+        assertFalse(last.containsKey("include"))
+        val all = OneiosTool.logBundleRequest(challenge = challenge, selection = OneiosTool.LogSelection.All).second
+        assertEquals("all", all["history_scope"])
+        assertTrue(runCatching { OneiosTool.logBundleRequest(selection = OneiosTool.LogSelection.All) }.isFailure)
+        val picked = OneiosTool.logBundleRequest(selection = OneiosTool.LogSelection.Earlier("xnuhost-1765500000")).second
+        assertEquals(listOf("logs/xnuhost-1765500000.log"), picked["include"])
+        assertEquals(false, picked["include_metrics"])
+        assertFalse(picked.containsKey("history_scope"))
+        assertFalse(picked.containsKey("challenge_nonce"))
+        val localLast = OneiosTool.logBundleRequest(selection = OneiosTool.LogSelection.Latest).second
+        assertEquals(listOf("xnuhost"), localLast["include"])
+        assertTrue(runCatching { OneiosTool.LogSelection.Earlier("xnuhost-../switch") }.isFailure)
+        assertFalse(OneiosTool.logBundleRequest().second.containsKey("history_scope"))
+        assertEquals(false, OneiosTool.reportAttestRequest(challenge, includeMetrics = false).second["include_metrics"])
+        assertFalse(OneiosTool.reportAttestRequest(challenge).second.containsKey("include_metrics"))
+    }
+
+    @Test
     fun aRequestIsOneLineOfJsonWithTheCommandsKeysAtTheTop() {
         val line = OneiosTool.request("3", "apfs-copy", linkedMapOf("image" to "/data/local/tmp/oneios/image/os.img", "src" to "/a \"b\"\n", "jobs" to 4, "resume" to true, "only" to listOf("kernelcache", "os"), "x" to null))
         assertTrue(line.endsWith("\n"))
