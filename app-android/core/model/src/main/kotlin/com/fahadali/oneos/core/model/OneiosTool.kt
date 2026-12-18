@@ -537,7 +537,7 @@ data class OneiosImageChoice(
          * and `lib/kb/24C69J820` once 24C69-j820 pins are staged.
          */
         val IPADOS_27_3 = OneiosImageChoice(
-            OneiosTool.IPSW_PROFILE_IPAD_27_3, "27.3", "24C69", 12_086_780_272L, 36L shl 30,
+            OneiosTool.IPSW_PROFILE_IPAD_27_3, "27.3", "24C69", 11_052_197_953L, 36L shl 30,
             kernelBuildOverride = OneiosTool.IPADOS_27_3_KERNEL_BUILD, osLabel = "iPadOS",
         )
 
