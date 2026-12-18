@@ -873,9 +873,11 @@ class OneiosTest {
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p, null))
             assertEquals(p?.id, OneiosImageChoice.IOS_27_2, OneiosImageChoice.of(p, "20F66"))
         }
-        assertEquals(listOf(OneiosImageChoice.IPADOS_27), OneiosImageChoice.choicesOf(Profiles.TAB_S9))
+        assertEquals(listOf(OneiosImageChoice.IPADOS_27, OneiosImageChoice.IPADOS_27_3), OneiosImageChoice.choicesOf(Profiles.TAB_S9))
         assertEquals(OneiosImageChoice.IPADOS_27, OneiosImageChoice.of(Profiles.TAB_S9))
         assertEquals("24A446J820", OneiosImageChoice.kernelBuildOf(Profiles.TAB_S9, "24A446"))
+        assertEquals("24C69J820", OneiosImageChoice.kernelBuildOf(Profiles.TAB_S9, "24C69"))
+        assertEquals("iPadOS 27.3 (24C69), test", OneiosImageChoice.IPADOS_27_3.label)
         assertEquals("24A446", OneiosImageChoice.kernelBuildOf(Profiles.S_ULTRA_8650, "24A446"))
         val a56 = Profiles.resolve("SM-A566B", "a56x", "s5e8855").profile
         assertEquals(listOf(OneiosImageChoice.IOS_16_5_A56), OneiosImageChoice.choicesOf(a56))
