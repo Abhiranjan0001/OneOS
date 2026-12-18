@@ -157,6 +157,15 @@ object OneiosTool {
     const val IPADOS_27_KERNEL_BUILD = "24A446J820"
 
     /**
+     * iPadOS 27.3 (24C69) for iPad17,3 (`profiles/ipados-27.3-iPad17,3.toml`, packed as
+     * `lib/profiles/ipados-27.3-iPad17-3.toml`), test target for the Galaxy Tab S9 Wi-Fi. Relative to the stage.
+     */
+    const val IPSW_PROFILE_IPAD_27_3 = "runtime/lib/profiles/ipados-27.3-iPad17-3.toml"
+
+    /** Key of the runtime's iPadOS 24C69 kernel/kb (`kernel/24C69J820/xnu.macho`, `lib/kb/24C69J820`). */
+    const val IPADOS_27_3_KERNEL_BUILD = "24C69J820"
+
+    /**
      * The pairing files' folder of the 24A446 kexts (stage-relative; the app's `assets/kb/`): the tool's defaults for
      * `kb`. Another Apple build's are in `kb-<BUILD>` ([OneiosImageChoice.kbDirOf]: `kb-24B156`).
      */
@@ -523,6 +532,16 @@ data class OneiosImageChoice(
         )
 
         /**
+         * iPadOS 27.3 (24C69), iPad17,3 (J820AP), test build for the Galaxy Tab S9 Wi-Fi (`SM-X710`): signed Apple IPSW
+         * is 12,086,780,272 bytes (~11.26 GiB), `need_gib` is 32 (36 GiB peak work room). Uses `kernel/24C69J820/xnu.macho`
+         * and `lib/kb/24C69J820` once 24C69-j820 pins are staged.
+         */
+        val IPADOS_27_3 = OneiosImageChoice(
+            OneiosTool.IPSW_PROFILE_IPAD_27_3, "27.3", "24C69", 12_086_780_272L, 36L shl 30,
+            kernelBuildOverride = OneiosTool.IPADOS_27_3_KERNEL_BUILD, osLabel = "iPadOS",
+        )
+
+        /**
          * iOS 16.5 (20F66) from Apple's iPhone X IPSW, for the Galaxy A56 (OneiOS issue 73; the runtime's
          * `lib/profiles/ios-16.5-a56.toml`): its 11 members are 5,825,842,914 bytes, its `need_gib` is 20 (the
          * members and the OS image's raw APFS image), and with the seed's tree and tar, kernel.kc and the hash lists
@@ -538,23 +557,27 @@ data class OneiosImageChoice(
          */
         val NOT_BOOTED: Set<String> = emptySet()
 
-        /** What the list says of each build beside its name ([label]): latest iOS 27.2.1 (24B156) is recommended. */
+        /** What the list says of each build beside its name ([label]): latest iOS 27.2.1 (24B156) is recommended, iPadOS 27.3 (24C69) is test. */
         val NOTES: Map<String, String> = mapOf(
             IOS_27_2.build to "recommended",
             IOS_27.build to "older",
+            IPADOS_27_3.build to "test",
         )
 
         /** The iOS 27 builds of iPhone18,2 a set can be made of, the latest recommended build first. */
         val IOS_27_BUILDS: List<OneiosImageChoice> = listOf(IOS_27_2, IOS_27)
 
+        /** The iPadOS 27 builds of iPad17,3 a set can be made of: verified 27.0.1 first, then test 27.3. */
+        val IPADOS_27_BUILDS: List<OneiosImageChoice> = listOf(IPADOS_27, IPADOS_27_3)
+
         /**
          * What Make iOS image offers on a phone, the recommended one first: the supported Galaxy A35, A55 and A56 only iOS 16.5;
-         * the Galaxy Tab S9 Wi-Fi iPadOS 27.0.1 (24A446); every other phone (or none known) iOS 27.2.1 (24B156), recommended, then iOS 27.0.1 (24A446), older.
+         * the Galaxy Tab S9 Wi-Fi iPadOS 27.0.1 (24A446), then iPadOS 27.3 (24C69), test; every other phone (or none known) iOS 27.2.1 (24B156), recommended, then iOS 27.0.1 (24A446), older.
          */
         fun choicesOf(profile: PhoneProfile?): List<OneiosImageChoice> =
             when (profile?.id) {
                 Profiles.ID_A55, Profiles.ID_A56, Profiles.ID_A35 -> listOf(IOS_16_5_A56)
-                Profiles.ID_TAB_S9 -> listOf(IPADOS_27)
+                Profiles.ID_TAB_S9 -> IPADOS_27_BUILDS
                 else -> IOS_27_BUILDS
             }
 
@@ -573,15 +596,17 @@ data class OneiosImageChoice(
          */
         fun kernelBuildOf(imageBuild: String): String = if (imageBuild == IOS_16_5_A56.build) IOS_27.build else imageBuild
 
-        /** [kernelBuildOf] taking [profile] into account (the Tab S9 pairs `24A446` with `24A446J820`). */
+        /** [kernelBuildOf] taking [profile] into account (the Tab S9 pairs `24A446` with `24A446J820` and `24C69` with `24C69J820`). */
         fun kernelBuildOf(profile: PhoneProfile?, imageBuild: String): String =
-            if (profile?.id == Profiles.ID_TAB_S9 && imageBuild == IPADOS_27.build) IPADOS_27.kernelBuild else kernelBuildOf(imageBuild)
+            if (profile?.id == Profiles.ID_TAB_S9) {
+                IPADOS_27_BUILDS.firstOrNull { it.build == imageBuild }?.kernelBuild ?: kernelBuildOf(imageBuild)
+            } else kernelBuildOf(imageBuild)
 
         private val BUILD = Regex("^[0-9A-Z]{3,20}$")
 
         /**
          * The stage's pairing-files folder of a kernel build, and the app's assets folder of the same name: `kb` for
-         * 24A446 (as always), `kb-<BUILD>` for another one (`kb-24B156`, `kb-24A446J820`; root's `kbinput`, `kbcache`
+         * 24A446 (as always), `kb-<BUILD>` for another one (`kb-24B156`, `kb-24A446J820`, `kb-24C69J820`; root's `kbinput`, `kbcache`
          * and `finish kernel` take it as their last word). A word that is not a build is refused (IllegalArgumentException).
          */
         fun kbDirOf(kernelBuild: String): String =
@@ -589,16 +614,16 @@ data class OneiosImageChoice(
 
         /** The stage-relative IPSW profile whose kernelcache member a kernel build's Update the kernel fetches; null when the app knows none. */
         fun ipswProfileOf(kernelBuild: String): String? =
-            if (kernelBuild == IPADOS_27.kernelBuild) IPADOS_27.profile
-            else IOS_27_BUILDS.firstOrNull { it.build == kernelBuild }?.profile
+            IPADOS_27_BUILDS.firstOrNull { it.kernelBuild == kernelBuild }?.profile
+                ?: IOS_27_BUILDS.firstOrNull { it.build == kernelBuild }?.profile
 
         /** The IPSW kernelcache member name for [kernelBuild]. */
         fun kernelcacheMemberOf(kernelBuild: String): String =
-            if (kernelBuild == IPADOS_27.kernelBuild) OneiosTool.KERNELCACHE_MEMBER_IPAD else OneiosTool.KERNELCACHE_MEMBER
+            if (IPADOS_27_BUILDS.any { it.kernelBuild == kernelBuild }) OneiosTool.KERNELCACHE_MEMBER_IPAD else OneiosTool.KERNELCACHE_MEMBER
 
         /** The choice that makes [build] (or matches [kernelBuild]); null for a build the app does not make. */
         fun ofBuild(build: String?): OneiosImageChoice? =
-            (IOS_27_BUILDS + IOS_16_5_A56 + IPADOS_27).firstOrNull { it.build == build || it.kernelBuild == build }
+            (IOS_27_BUILDS + IOS_16_5_A56 + IPADOS_27_BUILDS).firstOrNull { it.build == build || it.kernelBuild == build }
     }
 }
 
