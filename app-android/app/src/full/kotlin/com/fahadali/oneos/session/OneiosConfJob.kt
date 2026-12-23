@@ -5,6 +5,7 @@ import com.fahadali.oneos.core.model.OneiosConf
 import com.fahadali.oneos.core.model.OneiosConfLint
 import com.fahadali.oneos.core.model.OneiosEngine
 import com.fahadali.oneos.core.root.OneiosRoot
+import com.fahadali.oneos.core.root.OneiosStatus
 import com.fahadali.oneos.core.root.RootShell
 
 /**
@@ -50,6 +51,27 @@ object OneiosConfJob : BackgroundJob<OneiosConfJob.State>(State(), "oneos-oneios
 
     fun load(ctx: Context) = run(ctx, "load", "", write = false)
 
+    /**
+     * Synchronous read-only lookup of `config/xnuhost.conf` for background report/crash builders.
+     * Uses cached [state.show] when already loaded; otherwise runs root `conf show` without mutating UI state.
+     */
+    fun readShowSync(ctx: Context): OneiosConf.Show? {
+        state.show?.let { return it }
+        val app = ctx.applicationContext
+        return runCatching {
+            val a = OneiosRootRunner.runWithStageRefresh(
+                app = app,
+                verb = OneiosRoot.Verb.CONF,
+                args = listOf("show"),
+                limitMs = 20_000L,
+                maxLines = MAX_LINES,
+                maxLine = MAX_LINE,
+                keepProtocolLines = true,
+            ) ?: return null
+            OneiosConf.Reply.parse(a.lines).show
+        }.getOrNull()
+    }
+
     /** Changes from the Switches screen: the sets in one call, the unsets in another. */
     fun change(ctx: Context, changes: List<OneiosConf.Change>) {
         val puts = changes.filterIsInstance<OneiosConf.Change.Put>()
@@ -93,6 +115,37 @@ object OneiosConfJob : BackgroundJob<OneiosConfJob.State>(State(), "oneos-oneios
                 OneiosIkernelPrefs.onEngineSet(app, engine)
                 OneiosJob.refresh(app)
             }
+        }
+    }
+
+    /**
+     * Switches the iKernel guest OS in `$STAGE/config/xnuhost.conf` via `conf set` / `conf unset`.
+     * Selecting iOS (default) unsets `ikernel-os`, `ikernel-root`, and `ikernel-scratch` so iOS 27 boots normally.
+     * Selecting macOS (experimental) points iKernel at the separate macOS root and scratch directories.
+     * Refreshes [OneiosJob] status afterwards so every screen reflects the active guest OS and readiness.
+     */
+    fun setGuestOs(ctx: Context, macos: Boolean) {
+        if (state.busy || !canWrite()) return
+        val app = ctx.applicationContext
+        update(state.copy(writing = true, problem = null, draft = null))
+        executor.execute {
+            val ok = if (macos) {
+                val puts = listOf(
+                    OneiosConf.Change.Put("ikernel-os", OneiosStatus.GUEST_OS_MACOS),
+                    OneiosConf.Change.Put("ikernel-root", OneiosStatus.MACOS_ROOT_PATH),
+                    OneiosConf.Change.Put("ikernel-scratch", OneiosStatus.MACOS_SCRATCH_PATH),
+                )
+                call(app, "set", OneiosConf.stdin(puts))
+            } else {
+                val unsets = listOf(
+                    OneiosConf.Change.Unset("ikernel-os"),
+                    OneiosConf.Change.Unset("ikernel-root"),
+                    OneiosConf.Change.Unset("ikernel-scratch"),
+                )
+                call(app, "unset", OneiosConf.stdin(unsets))
+            }
+            update(state.copy(writing = false))
+            if (ok) OneiosJob.refresh(app)
         }
     }
 

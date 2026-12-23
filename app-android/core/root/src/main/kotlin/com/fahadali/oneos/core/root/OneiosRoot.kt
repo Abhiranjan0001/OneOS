@@ -44,7 +44,19 @@ object OneiosRoot {
         FINISH("finish", Stdin.NONE),
         REPAIR_IKERNEL("repair-ikernel", Stdin.NONE),
         UPDATE_IKERNEL("update-ikernel", Stdin.NONE),
+
+        /** The iOS copy the 27.3 update replaced, deleted once 27.3 is installed and whole. */
+        REMOVE_OLD_IOS("remove-old-ios", Stdin.NONE),
+
+        /** Prepare the separate experimental macOS root (`$STAGE/ikernel-macos-root`). Never touches iOS. */
+        PREPARE_MACOS("prepare-macos", Stdin.NONE),
+        GUNYAH_PREPARE("gunyah-prepare", Stdin.NONE),
+        /** The Gunyah guest, its data and what a failed setup left, deleted. The installed iOS image stays. */
+        GUNYAH_RESET("gunyah-reset", Stdin.NONE),
         IKERNEL_STORAGE("ikernel-storage", Stdin.NONE),
+
+        /** What iOS uses on the phone ([OneiosUsage]), or its old files deleted. */
+        STORAGE("storage", Stdin.NONE),
         SWITCH("switch", Stdin.NONE),
 
         /** Back to One UI: runs oneios_return.sh; nothing happens without an open session. */
@@ -181,7 +193,9 @@ object OneiosRoot {
     /** Problems with these arguments for [verb]; empty = the launcher may carry them. */
     fun problems(verb: Verb, args: List<String>): List<String> {
         val p = mutableListOf<String>()
-        args.filterNot(TOKEN::matches).forEach { p += "argument '${it.take(40)}' is not a plain word" }
+        if (verb != Verb.PREPARE_MACOS) {
+            args.filterNot(TOKEN::matches).forEach { p += "argument '${it.take(40)}' is not a plain word" }
+        }
         fun need(n: Int) {
             if (args.size != n) p += "${verb.word} takes $n arguments, got ${args.size}"
         }
@@ -196,7 +210,29 @@ object OneiosRoot {
             args.getOrNull(i)?.let { if (!OneiosManifests.validPath(it)) p += "${verb.word}: '${it.take(40)}' is not a plain relative path" }
         }
         when (verb) {
-            Verb.STATUS, Verb.REMOVE, Verb.RETURN, Verb.LOGS, Verb.UNTOOL, Verb.KBCLEAN, Verb.REPAIR_IKERNEL, Verb.UPDATE_IKERNEL -> need(0)
+            Verb.STATUS -> if (args.isNotEmpty() && args != listOf(OneiosSystem.AUTOMATIC_ENGINE)) {
+                p += "status takes only an optional ikernel-metal"
+            }
+            Verb.REMOVE, Verb.RETURN, Verb.LOGS, Verb.UNTOOL, Verb.KBCLEAN,
+            Verb.REPAIR_IKERNEL, Verb.UPDATE_IKERNEL, Verb.REMOVE_OLD_IOS, Verb.GUNYAH_PREPARE, Verb.GUNYAH_RESET -> need(0)
+            Verb.PREPARE_MACOS -> {
+                if (args.size > 1) p += "prepare-macos takes at most 1 argument, got ${args.size}"
+                args.getOrNull(0)?.let {
+                    val okUrl = MACOS_IPSW_URL.matches(it) && ".." !in it
+                    val okPath = MACOS_IPSW_PATH.matches(it) && ".." !in it && "//" !in it
+                    if (!okUrl && !okPath) p += "prepare-macos: '${it.take(40)}' is not an HTTPS URL or local .ipsw path"
+                }
+            }
+            Verb.STORAGE -> when (args.firstOrNull()) {
+                "show" -> need(1)
+                "clean" -> {
+                    if (args.size < 2) p += "storage clean takes what to delete"
+                    args.drop(1).forEach { id ->
+                        if (OneiosUsage.PLAIN.none { it.id == id }) p += "storage clean: '${id.take(40)}' cannot be deleted here"
+                    }
+                }
+                else -> p += "storage takes show or clean"
+            }
             Verb.IKERNEL_STORAGE -> {
                 need(1)
                 arg(0, Regex("show|auto|[1-9][0-9]{0,9}"), "show, auto or a positive number of GiB")
@@ -278,7 +314,11 @@ object OneiosRoot {
                 arg(0, DEC, "a versionCode")
                 args.getOrNull(1)?.let { if (it != "0" && it != "1") p += "switch: the tick is 0 or 1" }
                 args.getOrNull(2)?.let { if (it !in SESSION_MODES) p += "switch: the session mode is hosted or takeover" }
-                args.getOrNull(3)?.let { if (it !in ENGINES) p += "switch: the engine is xnu, ikernel or gunyah" }
+                args.getOrNull(3)?.let {
+                    if (it == OneiosSystem.AUTOMATIC_ENGINE) {
+                        if (args[2] != OneiosSystem.MODE_TAKEOVER) p += "switch: an automatic profile needs takeover"
+                    } else if (it !in ENGINES) p += "switch: the engine is xnu, ikernel or gunyah"
+                }
             }
             Verb.COREFP_PLACE -> {
                 // Either the fetched folder of the stage ($STAGE/corefp-fetch) as a single argument, or 1..64
@@ -338,6 +378,12 @@ object OneiosRoot {
 
     /** A folder of the stage: a plain absolute path without `..` (root checks that it is inside the stage). */
     private val STAGE_DIR = Regex("^/[A-Za-z0-9._/-]{1,200}$")
+
+    /** Local macOS IPSW path on the phone: plain absolute path ending `.ipsw`, no shell metacharacters. */
+    private val MACOS_IPSW_PATH = Regex("^/[A-Za-z0-9._/-]{1,300}\\.ipsw$")
+
+    /** HTTPS macOS IPSW URL: plain HTTPS URL without query/fragments or shell metacharacters. */
+    private val MACOS_IPSW_URL = Regex("^https://[A-Za-z0-9.-]{1,128}/[A-Za-z0-9._/%+-]{1,300}$")
 
     const val TEMPLATE = $$"""umask 077
 set -- @ARGS@
@@ -435,6 +481,10 @@ data class OneiosStatus(
     val ikernelAvailable: Boolean = false,
     /** Whether the staged runtime lists and contains executable `bin/ikernel-gpuhost`. */
     val ikernelGpuHostAvailable: Boolean = false,
+    /** Whether `$STAGE/ikernel-macos-root` exists, is root-owned, and contains a macOS SystemVersion.plist. */
+    val macosRootReady: Boolean = false,
+    /** Active guest OS from staged `config/xnuhost.conf` (`"ios"` default, or `"macos"` experimental). */
+    val guestOs: String = GUEST_OS_IOS,
     /** "inplace", "failsafe" or "reboot": how the last session came back; null = none yet. */
     val lastReturn: String? = null,
     val lastReturnDetail: String? = null,
@@ -445,10 +495,30 @@ data class OneiosStatus(
      * the stage and "checking" for the last check ([partial]). Never set by [parse].
      */
     val checking: Boolean = false,
-    /** Native root identity, separate from the hosted image. "runtime" needs a newer verifier. */
+    /**
+     * Native root identity, separate from the hosted image. "runtime" needs a newer verifier; "unprepared": no native
+     * iOS yet, and the update makes it from the staged 24B156 image first.
+     */
     val nativeBuild: String? = null,
     val nativeCompanionMissing: Boolean = false,
+    /** The iOS copy the 27.3 update replaced is still on the phone. */
+    val nativeOldCopy: Boolean = false,
+    /** Root confirmed the Gunyah device, runtime and guest files. Older status output leaves this false. */
+    val gunyahReady: Boolean = false,
+    /** The phone has /dev/gunyah. Null: the staged root script is older and did not say. */
+    val gunyahDevice: Boolean? = null,
+    /** Why the phone probe keeps Gunyah off: `firmware`, `reset` or `refused`. Null: it may try, or no probe answered. */
+    val gunyahBlocked: String? = null,
+    /** The phone and staged runtime have the components for on-device Gunyah guest preparation. */
+    val gunyahPrepareAvailable: Boolean = false,
+    /** There is a Gunyah guest, or something a failed setup left, for [OneiosRoot.Verb.GUNYAH_RESET] to delete. */
+    val gunyahFiles: Boolean = false,
+    /** The staged runtime's `host-info:` summary (from preflight or `xnuhost --host-info`), when available. */
+    val hostInfo: String? = null,
 ) {
+    /** True only when a runtime and image are staged and at least one session has booted and returned. */
+    val canSubmitDeviceTest: Boolean
+        get() = staged && runtime != null && image != null && lastReturn != null
     /**
      * One UI is already back and `oneios_return.sh` is only finishing Gate C's post-unlock stability check
      * (`control/state` is `returning`): not a live iOS session, so the UI waits/rechecks instead of showing
@@ -458,12 +528,34 @@ data class OneiosStatus(
 
     /** The engine change and switch verify both executables against the staged hashes. */
     val ikernelReady: Boolean get() = ikernelAvailable && ikernelGpuHostAvailable
+
+    /** True when iKernel is selected and configured to boot the experimental macOS guest OS. */
+    val macosGuestActive: Boolean get() = engine == OneiosEngine.IKERNEL && guestOs == GUEST_OS_MACOS
     val canUpdateNative: Boolean
-        get() = engine == OneiosEngine.IKERNEL && ikernelReady && runtime != null && image?.build == "24B156" &&
-            !sessionOpen && !checking && (nativeBuild == "24B156" || nativeBuild == "runtime")
-    val needsNativeRuntime: Boolean get() = nativeBuild == "runtime" || (nativeBuild == "24B156" && nativeCompanionMissing)
+        get() = engine == OneiosEngine.IKERNEL && ikernelReady && runtime != null &&
+            image?.build in setOf("24B156", "24C69") &&
+            !sessionOpen && !checking && nativeBuild in setOf("24B156", "unprepared", "runtime")
+    val needsNativeRuntime: Boolean get() = nativeBuild == "runtime" || (nativeBuild in setOf("24B156", "unprepared") && nativeCompanionMissing)
     val nativeUpdated: Boolean get() = engine == OneiosEngine.IKERNEL && nativeBuild == "24C69"
-    val bootVersion: String? get() = if (nativeUpdated) "27.3" else image?.version
+
+    /** Installed native iKernel iOS version, regardless of the currently selected engine; null if none. */
+    val nativeVersion: String?
+        get() = when (nativeBuild) {
+            "24C69" -> "27.3"
+            "24B156" -> "27.2.1"
+            else -> null
+        }
+
+    /** True when iKernel already runs iOS 27.3 (24C69) while the staged Hosted XNU image is still an older build. */
+    val hostedOlderThanNative: Boolean
+        get() = image != null && nativeBuild == "24C69" && image.build != "24C69"
+
+    /** True when the staged Hosted XNU image is already iOS 27.3 (24C69) while iKernel still holds 24B156. */
+    val nativeOlderThanHosted: Boolean
+        get() = image?.build == "24C69" && nativeBuild == "24B156"
+
+    val bootVersion: String?
+        get() = if (engine == OneiosEngine.IKERNEL && nativeVersion != null) nativeVersion else image?.version
 
     data class Runtime(val version: String, val sessionAbi: String, val xnuhost: String, val imageFormats: String, val placeholder: Boolean = false)
 
@@ -483,11 +575,17 @@ data class OneiosStatus(
         if (kernelBuild == com.fahadali.oneos.core.model.OneiosImageChoice.IOS_27.build) kb else kbs[kernelBuild] ?: Kb(null, 0)
 
     companion object {
+        const val GUEST_OS_IOS = "ios"
+        const val GUEST_OS_MACOS = "macos"
+        const val MACOS_ROOT_PATH = "${OneiosRoot.STAGE}/ikernel-macos-root"
+        const val MACOS_SCRATCH_PATH = "${OneiosRoot.STAGE}/ikernel-macos-scratch"
+
         fun parse(results: List<String>): OneiosStatus {
             val native = results.singleOrNull { it.startsWith("native ") }?.removePrefix("native ")
             var s = OneiosStatus(
-                nativeBuild = native?.takeIf { it in setOf("24B156", "24C69", "runtime") },
+                nativeBuild = native?.takeIf { it in setOf("24B156", "24C69", "unprepared", "runtime") },
                 nativeCompanionMissing = "native-companion missing" in results,
+                nativeOldCopy = "native-old 1" in results,
             )
             for (line in results) {
                 val w = line.trim().split(' ')
@@ -512,15 +610,25 @@ data class OneiosStatus(
                         val dev = if (w[1] == com.fahadali.oneos.core.model.OneiosTool.IPADOS_27_KERNEL_BUILD) "iPad17,3" else "iPhone18,2"
                         s = s.copy(runtimeKbs = s.runtimeKbs + (w[1] to OneiosKb(w[1], dev, w[2], "lib/kb/${w[1]}")))
                     }
+                    "gunyah" -> s = s.copy(gunyahReady = w.getOrNull(1) == "1")
+                    "gunyah-device" -> s = s.copy(gunyahDevice = w.getOrNull(1) == "1")
+                    "gunyah-blocked" -> s = s.copy(gunyahBlocked = w.getOrNull(1)?.takeIf { it in setOf("firmware", "reset", "refused") })
+                    "gunyah-prepare" -> s = s.copy(gunyahPrepareAvailable = w.getOrNull(1) == "1")
+                    "gunyah-files" -> s = s.copy(gunyahFiles = w.getOrNull(1) == "1")
                     "engine" -> if (w.size >= 3) s = s.copy(
                         engine = OneiosEngine.of(w[1]),
                         ikernelAvailable = w[2] == "1",
                         ikernelGpuHostAvailable = w.getOrNull(3) == "1",
                     )
+                    "macos-root" -> s = s.copy(macosRootReady = w.getOrNull(1) == "ready")
+                    "guest-os" -> w.getOrNull(1)?.takeIf { it == GUEST_OS_IOS || it == GUEST_OS_MACOS }?.let {
+                        s = s.copy(guestOs = it)
+                    }
                     "session" -> s = s.copy(sessionOpen = w.getOrNull(1) == "open", sessionState = w.getOrNull(2))
                     "outcome" -> if (w.getOrNull(1) in setOf("inplace", "failsafe", "reboot")) {
                         s = s.copy(lastReturn = w[1], lastReturnDetail = rest(3))
                     }
+                    "host-info" -> s = s.copy(hostInfo = rest(1))
                     "ready" -> s = s.copy(ready = w.getOrNull(1) == "1", notReady = if (w.getOrNull(1) == "1") null else rest(2))
                 }
             }

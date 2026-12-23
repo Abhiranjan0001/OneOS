@@ -17,11 +17,13 @@ import com.fahadali.oneos.R
 import com.fahadali.oneos.core.model.Level
 import com.fahadali.oneos.core.model.OneiosEngine
 import com.fahadali.oneos.core.model.OneiosFailure
+import com.fahadali.oneos.core.model.OneiosImageChoice
 import com.fahadali.oneos.core.model.OneiosMessage
 import com.fahadali.oneos.core.model.OneiosPlain
 import com.fahadali.oneos.core.model.OneiosSystem
 import com.fahadali.oneos.core.model.OneiosUpdates
 import com.fahadali.oneos.core.root.OneiosFlow
+import com.fahadali.oneos.core.root.OneiosStatus
 import com.fahadali.oneos.core.root.OneiosSteps
 import com.fahadali.oneos.session.AppUpdater
 import com.fahadali.oneos.session.OneiosAuto
@@ -70,7 +72,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
         override fun run() {
             if (isDestroyed) return
             val s = OneiosJob.state
-            val checkBusy = s.job == OneiosFlow.Job.CHECK || s.job == OneiosFlow.Job.REPAIR_IKERNEL || s.job == OneiosFlow.Job.UPDATE_IKERNEL || s.waitingFor != null
+            val checkBusy = showsStandaloneProgress(s)
             val toolBusy = OneiosToolJob.state.busy
             if (!checkBusy && !toolBusy) return
             if (checkBusy) busyRow?.summary = busyLine(s)
@@ -108,7 +110,8 @@ class OneiosActivity : EdgeToEdgeActivity() {
         val d = UpdateCheck.observe { render() }
         val e = AppUpdater.observe { render() }
         val f = OneiosLogsJob.observe { render() }
-        unsubscribe = { a(); b(); c(); d(); e(); f() }
+        val g = OneiosCrashReports.observe { render() }
+        unsubscribe = { a(); b(); c(); d(); e(); f(); g() }
     }
 
     override fun onResume() {
@@ -159,6 +162,14 @@ class OneiosActivity : EdgeToEdgeActivity() {
         s.since.takeIf { it > 0 }?.let { getString(R.string.oneios_seconds, ((SystemClock.elapsedRealtime() - it) / 1000).toInt()) },
     ).joinToString(" · ")
 
+    private fun showsStandaloneProgress(s: OneiosJob.State): Boolean = when (s.job) {
+        OneiosFlow.Job.CHECK, OneiosFlow.Job.REPAIR_IKERNEL, OneiosFlow.Job.UPDATE_IKERNEL,
+        OneiosFlow.Job.REMOVE_OLD_IOS, OneiosFlow.Job.PREPARE_MACOS, OneiosFlow.Job.GUNYAH_PREPARE,
+        OneiosFlow.Job.GUNYAH_RESET, OneiosFlow.Job.CLEAN_STORAGE -> true
+        null -> s.waitingFor != null
+        else -> false
+    }
+
     private fun render() {
         if (isDestroyed) return
         val logsState = OneiosLogsJob.state
@@ -188,6 +199,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
             s.failureAt, s.addonIssue, OneiosConfJob.state.busy, OneiosConfJob.state.lastOp, OneiosConfJob.state.problem,
             OneiosJob.kernelCheckLine(this), input.expectedKernel,
             avail, AppUpdater.state.phase, AppUpdater.snoozedKey(this), OneiosIkernelPrefs.pendingIkernel(this), logsState.exporting,
+            OneiosCrashReports.pendingCrash?.sessionKey,
         )
         if (newShape != shape) {
             shape = newShape
@@ -230,13 +242,34 @@ class OneiosActivity : EdgeToEdgeActivity() {
 
         // On this phone: the one place for the phone's iOS state, and what stops the switch with its fix.
         val state = PrebootCards.section(column, getString(R.string.oneios_page_state))
-        if (s.job == OneiosFlow.Job.CHECK || s.job == OneiosFlow.Job.REPAIR_IKERNEL || s.job == OneiosFlow.Job.UPDATE_IKERNEL || (s.job == null && s.waitingFor != null)) {
+        val pendingCrash = OneiosCrashReports.pendingCrash
+        if (idle && !toolBusy && st?.sessionOpen != true && pendingCrash != null && OneiosReporting.trackerAvailable) {
+            val crashRow = PrebootCards.row(
+                state,
+                getString(R.string.oneios_reporting_crash_title),
+                getString(R.string.oneios_reporting_crash_banner, pendingCrash.headline),
+                chevron = true,
+            ) { promptCrashReport(pendingCrash) }
+            (crashRow as? dev.oneuiproject.oneui.widget.CardItemView)?.getTitleView()?.setTextColor(getColor(R.color.oneios_check_fail))
+        }
+        if (showsStandaloneProgress(s)) {
             busyRow = PrebootCards.row(state, s.job?.let { OneiosActions.runningTitle(this, it) } ?: getString(R.string.oneios_waiting_title), busyLine(s))
                 as dev.oneuiproject.oneui.widget.CardItemView
             ticker.postDelayed(tick, 1000)
             if (s.job == OneiosFlow.Job.CHECK) PrebootCards.row(state, getString(R.string.oneios_stop), getString(R.string.oneios_check_stop_line)) { OneiosJob.cancel() }
         } else if (toolBusy) {
             ticker.postDelayed(tick, 1000)
+        }
+        if (idle && !toolBusy && st?.hostedOlderThanNative == true && !AppUpdater.state.busy && !OneiosConfJob.state.busy) {
+            val hosted = st.image
+            if (hosted != null) {
+                PrebootCards.row(
+                    state,
+                    getString(R.string.oneios_align_hosted_title),
+                    getString(R.string.oneios_align_hosted_about, hosted.version, hosted.build),
+                    chevron = true,
+                ) { OneiosActions.confirmMakeImage(this, OneiosImageChoice.IOS_27_3) }
+            }
         }
         if (idle && !toolBusy && st?.canUpdateNative == true && !AppUpdater.state.busy && !OneiosConfJob.state.busy) {
             val runtime = if (st.needsNativeRuntime) getString(R.string.oneios_update_ikernel_runtime) + "\n" else ""
@@ -258,8 +291,11 @@ class OneiosActivity : EdgeToEdgeActivity() {
         }
         val problem = flow.problem
         if (s.offered == false) PrebootCards.row(state, getString(R.string.oneios_not_this_phone_title), getString(R.string.oneios_not_this_phone))
-        if (idle && problem != null && (!problem.isNextStep || s.failed)) {
+        val gunyahReady = s.offered != null && OneiosGunyahPrefs.readyToCheck(this, st)
+        if (idle && problem != null && (s.failed || (!gunyahReady && !problem.isNextStep))) {
             OneiosErrors.row(this, state, OneiosErrors.root(this, s, problem), fix(problem))
+        } else if (gunyahReady && idle) {
+            PrebootCards.row(state, getString(R.string.oneios_gunyah_prepare_done), getString(R.string.oneios_gunyah_switch_check))
         } else if (flow.ready && idle && s.offered != false) {
             PrebootCards.row(state, getString(R.string.oneios_ready), getString(R.string.oneios_ready_line))
         }
@@ -272,22 +308,55 @@ class OneiosActivity : EdgeToEdgeActivity() {
         // This phone: only when it is not the one OneiOS is tested on (the Galaxy A56), or root refused it.
         val phone = flow.row(OneiosFlow.Step.PHONE)
         if (phone.mark == OneiosFlow.Mark.FAILED || phone.line?.contains("untested") == true) PrebootCards.row(state, getString(R.string.oneios_page_phone), phone.line)
+        if (OneiosJob.automaticProfile) {
+            PrebootCards.row(state, getString(R.string.oneios_device_test_title), getString(R.string.oneios_device_test_summary),
+                chevron = true, enabled = idle && !toolBusy && st?.sessionOpen != true) { OneiosReporting.deviceTest(this) }
+        }
         PrebootCards.row(state, getString(R.string.oneios_page_runtime), flow.runtimeLine ?: getString(R.string.oneios_page_none))
         if (st?.runtime != null) {
-            val engineCanChange = idle && !toolBusy && !st.sessionOpen && !st.sessionReturning && !OneiosConfJob.state.busy
+            val engineCanChange = !OneiosJob.automaticProfile && idle && !toolBusy && !st.sessionOpen && !st.sessionReturning && !OneiosConfJob.state.busy
             OneiosConfJob.state.takeIf { it.lastOp == "engine" && !it.busy }?.problem?.let { why ->
                 val issue = OneiosFailure(getString(R.string.oneios_error_engine), why, getString(R.string.oneios_error_engine_hint))
                 OneiosErrors.row(this, state, issue, if (!engineCanChange) null else OneiosErrors.Action(getString(R.string.oneios_engine_title)) {
                     OneiosActions.askEngine(this)
                 })
             }
+            val activeEngine = OneiosGunyahPrefs.engine(this, st)
             PrebootCards.row(
                 state,
                 getString(R.string.oneios_engine_title),
-                OneiosActions.engineSummary(this, OneiosGunyahPrefs.engine(this, st.engine), st.ikernelReady),
-                chevron = true,
+                OneiosActions.engineSummary(this, activeEngine, st.ikernelReady),
+                chevron = !OneiosJob.automaticProfile,
                 enabled = engineCanChange,
             ) { OneiosActions.askEngine(this) }
+            // macOS has its own page (OneMacOS). Here: the way back to iOS 27 when the next switch starts macOS, else the
+            // way to macOS 27's page on the phones that offer it.
+            val guestCanChange = idle && !toolBusy && !st.sessionOpen && !st.sessionReturning && !OneiosConfJob.state.busy
+            if (st.guestOs == OneiosStatus.GUEST_OS_MACOS) {
+                PrebootCards.row(
+                    state,
+                    getString(R.string.onemacos_ios_selected),
+                    getString(R.string.onemacos_ios_selected_line),
+                    chevron = true,
+                    enabled = guestCanChange,
+                ) { OneiosConfJob.setGuestOs(this, macos = false) }
+            } else if (OnemacosSystem.supportedHere()) {
+                PrebootCards.row(state, getString(R.string.onemacos_open), getString(R.string.onemacos_open_line), chevron = true) {
+                    startActivity(OnemacosActivity.intent(this))
+                }
+            }
+            if (activeEngine == OneiosEngine.GUNYAH && st.gunyahPrepareAvailable && !st.gunyahReady) {
+                PrebootCards.row(
+                    state, getString(R.string.oneios_gunyah_prepare),
+                    getString(R.string.oneios_gunyah_prepare_line), chevron = true, enabled = engineCanChange,
+                ) { OneiosActions.askPrepareGunyah(this, st) }
+            }
+            if (st.gunyahFiles) {
+                PrebootCards.row(
+                    state, getString(R.string.oneios_gunyah_reset),
+                    getString(R.string.oneios_gunyah_reset_line), chevron = true, enabled = engineCanChange,
+                ) { OneiosActions.confirmResetGunyah(this) }
+            }
             if (st.image != null) {
                 PrebootCards.row(
                     state,
@@ -297,13 +366,25 @@ class OneiosActivity : EdgeToEdgeActivity() {
                 ) { startActivity(OneiosSwitchesActivity.intent(this)) }
             }
         }
-        if (st?.nativeUpdated == true) {
-            PrebootCards.row(
-                state, getString(R.string.oneios_native_image),
-                getString(R.string.oneios_native_current) + "\n" + getString(R.string.oneios_updated_setup),
-            )
+        if (st?.nativeVersion != null) {
+            val nativeLine = if (st.nativeBuild == "24C69") {
+                getString(R.string.oneios_native_current) + "\n" + getString(R.string.oneios_updated_setup)
+            } else {
+                getString(R.string.oneios_native_installed, st.nativeVersion, st.nativeBuild)
+            }
+            PrebootCards.row(state, getString(R.string.oneios_native_image), nativeLine)
         }
-        val imageLabel = if (st?.nativeUpdated == true) R.string.oneios_hosted_image else R.string.oneios_page_image
+        if (st?.nativeOldCopy == true) {
+            PrebootCards.row(
+                state, getString(R.string.oneios_old_ios), getString(R.string.oneios_old_ios_line), chevron = true,
+                enabled = idle && !toolBusy && !st.sessionOpen && !st.sessionReturning && !OneiosConfJob.state.busy,
+            ) { OneiosActions.confirmRemoveOldIos(this) }
+        }
+        val imageLabel = if (st?.nativeVersion != null && st.image?.build != st.nativeBuild) {
+            R.string.oneios_hosted_image
+        } else {
+            R.string.oneios_page_image
+        }
         PrebootCards.row(state, getString(imageLabel), flow.imageLine ?: getString(R.string.oneios_page_none))
         if (st?.runtime != null && st.image != null) {
             val image = st.imageKernel?.buildId ?: getString(R.string.oneios_kernel_kc_unknown)
@@ -315,14 +396,15 @@ class OneiosActivity : EdgeToEdgeActivity() {
             ).joinToString("\n")
             PrebootCards.row(state, getString(R.string.oneios_page_kernel), line)
         }
-        if (st?.engine == OneiosEngine.IKERNEL) {
+        if (st?.staged == true) {
             val stopped = !st.sessionOpen && !st.sessionReturning
             PrebootCards.row(
                 state, getString(R.string.oneios_storage_title),
                 getString(if (stopped) R.string.oneios_storage_summary else R.string.oneios_storage_stopped),
                 chevron = true, enabled = stopped && idle && !toolBusy && !OneiosConfJob.state.busy,
-            ) { OneiosStorageDialog().show(supportFragmentManager, "oneios-storage") }
-        } else if (st?.image != null) {
+            ) { OneiosUsageDialog().show(supportFragmentManager, "oneios-usage") }
+        }
+        if (st?.image != null && st.engine != OneiosEngine.IKERNEL) {
             PrebootCards.row(state, getString(R.string.oneios_page_data), flow.dataLine ?: getString(R.string.environment_unknown))
         }
         // Last session: how it came back; it opens the session logs (no step of their own).
@@ -341,7 +423,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
             PrebootCards.row(state, getString(R.string.oneios_logs_stop_share)) { OneiosLogsJob.stopShare() }
         } else {
             PrebootCards.row(state, getString(R.string.oneios_reporting_title), getString(R.string.oneios_reporting_summary), chevron = true) {
-                OneiosReporting.menu(this)
+                startActivity(OneiosReportsActivity.intent(this))
             }
         }
 
@@ -405,6 +487,22 @@ class OneiosActivity : EdgeToEdgeActivity() {
         OneiosSteps.Cancel.TOOL -> { { confirmCancel(step.id, R.string.oneios_step_cancel_tool) { OneiosToolJob.cancel() } } }
     }
 
+    private fun promptCrashReport(crash: com.fahadali.oneos.core.model.OneiosCrashDetect.DetectedCrash) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.oneios_reporting_crash_prompt_title)
+            .setMessage(getString(R.string.oneios_reporting_crash_prompt_body, crash.headline))
+            .setPositiveButton(R.string.oneios_reporting_crash_send_once) { _, _ ->
+                OneiosCrashReports.sendFromUi(this, crash, enableAuto = false)
+            }
+            .setNeutralButton(R.string.oneios_reporting_crash_always) { _, _ ->
+                OneiosCrashReports.sendFromUi(this, crash, enableAuto = true)
+            }
+            .setNegativeButton(R.string.oneios_reporting_crash_dismiss) { _, _ ->
+                OneiosCrashReports.dismiss(this, crash)
+            }
+            .show()
+    }
+
     private fun confirmCancel(id: OneiosSteps.Id, line: Int, go: () -> Unit) {
         AlertDialog.Builder(this).setTitle(getString(R.string.oneios_step_cancel_title, id.title)).setMessage(line)
             .setNegativeButton(R.string.oneios_step_keep_going, null)
@@ -466,6 +564,8 @@ class OneiosActivity : EdgeToEdgeActivity() {
                 spin = true
                 set(b, s.job?.let { OneiosActions.runningTitle(this, it) } ?: getString(R.string.oneios_page_working), enabled = false)
             }
+            s.offered != null && OneiosGunyahPrefs.readyToCheck(this, s.status) ->
+                set(b, getString(R.string.oneios_switch)) { OneiosSwitchConfirm.show(this) }
             next != null -> {
                 // The runtime takes the flow's own fix when it names one (Download again, Choose the runtime file).
                 val fix = next == OneiosSteps.Id.RUNTIME && flowNext in setOf(OneiosFlow.Next.DOWNLOAD_RUNTIME, OneiosFlow.Next.IMPORT_RUNTIME)
@@ -477,6 +577,9 @@ class OneiosActivity : EdgeToEdgeActivity() {
             flowNext == OneiosFlow.Next.NOT_THIS_PHONE -> set(b, getString(R.string.catalog_not_available), enabled = false)
             // The switch is a button, no step (the owner, 2026-11-25): root's last check passed. It asks first and shows
             // the way back before One UI closes (OneiosSwitchConfirm), as before.
+            // The next switch starts macOS: this page sets iOS 27 back first. macOS is switched to on its own page.
+            flowNext == OneiosFlow.Next.SWITCH && s.status?.guestOs == OneiosStatus.GUEST_OS_MACOS ->
+                set(b, getString(R.string.onemacos_use_ios), enabled = OneiosConfJob.canWrite()) { OneiosConfJob.setGuestOs(this, macos = false) }
             flowNext == OneiosFlow.Next.SWITCH -> {
                 val label = if (s.status?.nativeUpdated == true) getString(R.string.oneios_switch_updated) else switchLabel(s.status?.bootVersion)
                 set(b, label) { OneiosSwitchConfirm.show(this) }
@@ -507,7 +610,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
             isEnabled = enabled
         }
-        if (st?.image != null) item(M_SWITCHES, R.string.oneios_switches)
+        if (st?.image != null || st?.macosRootReady == true || st?.guestOs == OneiosStatus.GUEST_OS_MACOS) item(M_SWITCHES, R.string.oneios_switches)
         item(M_CHECK, R.string.oneios_menu_check_again, enabled = idle)
         item(M_CHECKS, R.string.oneios_checks)
         item(M_LOGS, R.string.oneios_logs)

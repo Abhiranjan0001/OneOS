@@ -32,7 +32,9 @@ import com.fahadali.oneos.core.model.Images
 import com.fahadali.oneos.core.model.Level
 import com.fahadali.oneos.core.model.PhoneProfile
 import com.fahadali.oneos.core.model.Plain
+import com.fahadali.oneos.core.model.OneiosSystem
 import com.fahadali.oneos.core.model.Profiles
+import com.fahadali.oneos.session.OneiosDevices
 import com.fahadali.oneos.core.model.Units
 import com.fahadali.oneos.core.root.RootProbe
 import com.fahadali.oneos.session.GuestFeatures
@@ -387,7 +389,7 @@ class SystemsFragment : Fragment() {
         subs += com.fahadali.oneos.session.AppUpdater.observe { updateLine() }
         subs += com.fahadali.oneos.session.UpdateCheck.observe { updateLine() }
         // The fetched devices.json can offer this phone between two checks (OneiosDevices): redraw the iOS card.
-        subs += com.fahadali.oneos.session.OneiosDevices.observe { redraw() }
+        subs += OneiosDevices.observe { redraw() }
         subs += com.fahadali.oneos.session.OneiosJob.observe { updateLine() }
         subs += com.fahadali.oneos.session.OneiosToolJob.observe { updateLine() }
         subs += PrepareJob.observe { redraw() }
@@ -493,6 +495,9 @@ class SystemsFragment : Fragment() {
      * Home did): a newer OneOS with its progress, tap to update; else the no-phone line when this phone is
      * not supported; else hidden.
      */
+    private fun oneiosOffer() = facts?.let { OneiosSystem.offer(it, OneiosDevices.state.devices) }
+        ?: OneiosSystem.Offer.UNAVAILABLE
+
     private fun updateLine() {
         val root = view ?: return
         val ctx = context ?: return
@@ -571,7 +576,7 @@ class SystemsFragment : Fragment() {
         banner?.visibility = View.GONE
         line.setOnClickListener(null)
         line.isClickable = false
-        if (profileRead && profile == null) {
+        if (profileRead && profile == null && oneiosOffer() == OneiosSystem.Offer.UNAVAILABLE) {
             line.text = getString(R.string.systems_none_line)
             line.visibility = View.VISIBLE
         } else {
@@ -599,8 +604,9 @@ class SystemsFragment : Fragment() {
         val picked = SessionPrefs.picked(ctx)
         val jobsBusy = prep.busy || LaunchJob.state.busy || LogJob.state.busy || OldStagesJob.state.busy || com.fahadali.oneos.session.RemoveJob.state.busy
         // PrepareJob reports every few MB: redraw only when something on the cards changes.
+        val offer = oneiosOffer()
         val key = listOf(
-            p?.id, profileRead, check.busy, check.result?.at, prep.phase, prep.image?.id,
+            p?.id, profileRead, offer, check.busy, check.result?.at, prep.phase, prep.image?.id,
             picked?.uri, picked?.sha256, jobsBusy, resources.configuration.screenWidthDp,
         )
         if (key == lastKey && root.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.systems_carousel).adapter != null) return
@@ -665,18 +671,12 @@ class SystemsFragment : Fragment() {
             CatalogEntry(color.name, color, R.drawable.os_coloros, available.any { it.id == color.id }),
             CatalogEntry(nothing.name, nothing, R.drawable.os_nothing, available.any { it.id == nothing.id }),
             CatalogEntry(pixel.name, pixel, R.drawable.os_pixel, available.any { it.id == pixel.id }),
-            // Its own kind of system (docs/oneios.md): no image of the table, shown only on its phone, last. Offered
-            // by the built-in profiles, or by a matching host row of the resolved devices.json (OneiosDevices).
-            CatalogEntry(com.fahadali.oneos.core.model.OneiosSystem.NAME, null, R.drawable.os_oneios, true, own = true)
-                .takeIf {
-                    com.fahadali.oneos.core.model.OneiosSystem.offeredOn(
-                        p,
-                        com.fahadali.oneos.session.OneiosDevices.state.devices,
-                        facts?.model.orEmpty(),
-                        facts?.socProps?.model.orEmpty(),
-                        facts?.device.orEmpty(),
-                    )
-                },
+            // The trial offer is specific to iOS. It never unlocks another system's images.
+            CatalogEntry(OneiosSystem.NAME, null, R.drawable.os_oneios, true, own = true)
+                .takeIf { offer != OneiosSystem.Offer.UNAVAILABLE },
+            // macOS 27 (OneMacOS): its own page with the iOS 27 page's look, set up on this phone. The S24 Ultra only.
+            CatalogEntry(com.fahadali.oneos.core.root.OnemacosSteps.NAME, null, R.drawable.os_onemacos, true, own = true, macos = true)
+                .takeIf { offer != OneiosSystem.Offer.UNAVAILABLE && OnemacosSystem.supportedHere() },
         )
 
 
@@ -768,7 +768,7 @@ class SystemsFragment : Fragment() {
     }
 
     /** [own]: a system that is not an image of the table and has its own screen. */
-    private data class CatalogEntry(val name: String, val image: ImageRef?, val art: Int, val supported: Boolean, val own: Boolean = false)
+    private data class CatalogEntry(val name: String, val image: ImageRef?, val art: Int, val supported: Boolean, val own: Boolean = false, val macos: Boolean = false)
 
     private class CarouselHolder(val box: android.widget.FrameLayout) : androidx.recyclerview.widget.RecyclerView.ViewHolder(box)
 
@@ -808,15 +808,21 @@ class SystemsFragment : Fragment() {
         if (entry.own) {
             badge.setText(R.string.catalog_experimental)
             val ios = com.fahadali.oneos.session.OneiosJob.state
-            val notSetUp = ios.status?.let { it.runtime == null || it.image == null } == true
+            // macOS 27 (OneMacOS) shares the runtime and the jobs with iOS 27, and has its own page and setup.
+            val notSetUp = if (entry.macos) {
+                ios.status?.let { it.runtime == null || !it.macosRootReady } != false
+            } else {
+                ios.status?.let { it.runtime == null || it.image == null } == true
+            }
+            val running = ios.copying || (entry.macos && ios.job == com.fahadali.oneos.core.root.OneiosFlow.Job.PREPARE_MACOS)
             val label = when {
-                ios.copying -> R.string.systems_show_progress
+                running -> R.string.systems_show_progress
                 notSetUp -> R.string.catalog_set_up
                 else -> R.string.oneios_open
             }
             val open = View.OnClickListener {
-                // Set up, Show progress and Open all land on iOS 27's page since the redesign of 2026-11-25: its checklist is the setup.
-                startActivity(OneiosActivity.intent(ctx))
+                // Set up, Show progress and Open all land on the system's page since the redesign of 2026-11-25: its checklist is the setup.
+                startActivity(if (entry.macos) OnemacosActivity.intent(ctx) else OneiosActivity.intent(ctx))
             }
             v.findViewById<Button>(R.id.systems_primary).apply {
                 setText(label)
