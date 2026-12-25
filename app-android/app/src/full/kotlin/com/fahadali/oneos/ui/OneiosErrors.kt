@@ -43,7 +43,7 @@ internal object OneiosErrors {
     fun row(a: Activity, card: LinearLayout, failure: OneiosFailure, action: Action? = null, allowReport: Boolean = true) {
         val safe = preview(failure)
         val reason = listOf(safe.reason, safe.detail).filter(String::isNotBlank).distinct().joinToString("\n")
-        val cardAction = action ?: if (allowReport && OneiosReporting.trackerAvailable) {
+        val cardAction = action ?: if (allowReport && OneiosReporting.trackerAvailable && com.fahadali.oneos.session.OneiosGpu.unsupportedCached() == null) {
             Action(a.getString(R.string.oneios_reporting_report_error)) {
                 a.startActivity(OneiosReportsActivity.intentForFailure(a, safe))
             }
@@ -62,7 +62,7 @@ internal object OneiosErrors {
     ) {
         if (a.isFinishing || a.isDestroyed) return
         val safe = preview(failure)
-        val canReport = allowReport && OneiosReporting.trackerAvailable
+        val canReport = allowReport && OneiosReporting.trackerAvailable && com.fahadali.oneos.session.OneiosGpu.unsupportedCached() == null
         val bodyText = listOfNotNull(safe.body, extra).joinToString("\n\n")
         val builder = AlertDialog.Builder(a)
             .setTitle(safe.step)
@@ -115,7 +115,15 @@ internal object OneiosErrors {
         show(a, OneiosFailure(a.getString(step), cause.ifBlank { a.getString(R.string.oneios_error_no_reason) }, a.getString(advice)), action, allowReport = allowReport)
     }
 
-    fun busy(a: Activity, step: Int) = show(a, step, a.getString(R.string.oneios_error_busy), R.string.oneios_error_check)
+    fun busy(a: Activity, step: Int) {
+        val active = OneiosJob.activeBlocker()
+        val cause = if (active != null) {
+            "${a.getString(R.string.oneios_error_busy)} ($active)"
+        } else {
+            a.getString(R.string.oneios_error_busy)
+        }
+        show(a, step, cause, R.string.oneios_error_check, allowReport = false)
+    }
 
     private fun clipboard(a: Activity, label: CharSequence, content: CharSequence) = runCatching {
         val clip = ClipData.newPlainText(label, content)

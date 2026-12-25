@@ -78,7 +78,7 @@ class OneiosTest {
             Profiles.ID_S_ULTRA_8850, Profiles.ID_S_8850, Profiles.ID_S_8850_JP, Profiles.ID_S_9965,
             Profiles.ID_FLIP5, Profiles.ID_FLIP6, Profiles.ID_FLIP7,
             Profiles.ID_FOLD5, Profiles.ID_FOLD6, Profiles.ID_FOLD7,
-            Profiles.ID_TAB_S9, Profiles.ID_A56, Profiles.ID_A55,
+            Profiles.ID_TAB_S9, Profiles.ID_A56, Profiles.ID_A55, Profiles.ID_S25_FE,
         )
         for (p in Profiles.BUILT_IN) {
             assertEquals(p.id, p.id in offered, OneiosSystem.offeredOn(p))
@@ -1191,7 +1191,7 @@ class OneiosTest {
         assertEquals(OneiosEngine.IKERNEL, OneiosSystem.engineFor("SM-S931B", OneiosEngine.IKERNEL, false, gunyahReady = true))
         // Gunyah is never written to xnuhost.conf: the conf keeps hosted XNU.
         assertEquals(OneiosConf.enginePlan(OneiosEngine.XNU), OneiosConf.enginePlan(OneiosEngine.GUNYAH))
-        assertEquals("a=1\n", OneiosConf.applyEngine("a=1\nengine=ikernel\n", OneiosEngine.GUNYAH))
+        assertEquals("a=1\nengine=xnu\n", OneiosConf.applyEngine("a=1\nengine=ikernel\n", OneiosEngine.GUNYAH))
 
         // iKernel is recommended on iOS 27 devices (S24U, S25/S25+/S25U, S26/S26U, S23, Fold5) and not on hosted-only devices.
         for (id in listOf(

@@ -344,9 +344,18 @@ conf_engine_read() {
     for cf in "$STAGE/image/xnuhost.conf" "$STAGE/image/overlay/userland/xnuhost.conf" "$STAGE/config/xnuhost.conf"; do
         [ -f "$cf" ] && [ ! -L "$cf" ] && mine "$cf" && set -- "$@" "$cf"
     done
-    [ $# -gt 0 ] || { echo xnu; return 0; }
-    case "$(conf_engine_from "$@")" in
+    ce=
+    [ $# -eq 0 ] || ce=$(conf_engine_from "$@")
+    case "$ce" in
         ikernel) echo ikernel ;;
+        "")
+            # No engine= anywhere: oneios_switch.sh picks iKernel on every phone whose staged runtime has
+            # bin/ikernel, except the A56's iOS 16.5 image (OneiOS #529, owner decision 2026-12-25).
+            if [ "$(conf "$STAGE/image.conf" build 2>/dev/null)" != "$A56_GPU_BUILD" ] && runtime_bin_present bin/ikernel; then
+                echo ikernel
+            else
+                echo xnu
+            fi ;;
         *) echo xnu ;;
     esac
 }
@@ -516,6 +525,17 @@ do_status() {
     krb=$(conf "$rc" kernel_build_id 2>/dev/null)
     case "$krb" in ''|none|-*) krb="none"; kxn="none" ;; *) kxn=$(conf "$rc" kernel_xnu) ;; esac
     say "@@RESULT kernel runtime $krb $kxn"
+    # Additional kernels bundled in the staged runtime ($STAGE/runtime/kernel/<BUILD>/xnu.macho + build record):
+    # reported from disk so kernel updates work even if the app's SharedPreferences cache is missing or stale (#525).
+    for d in "$STAGE"/runtime/kernel/*; do
+        [ -d "$d" ] && mine "$d" && [ -f "$d/xnu.macho" ] && [ ! -L "$d/xnu.macho" ] \
+            && [ -f "$d/xnu.macho.build.json" ] && [ ! -L "$d/xnu.macho.build.json" ] || continue
+        rtk_b=${d##*/}
+        case "$rtk_b" in ''|*[!0-9A-Z]*) continue ;; esac
+        rtk_id=$(sed -n 's/.*"build_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$d/xnu.macho.build.json" 2>/dev/null | head -n 1)
+        case "$rtk_id" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+        say "@@RESULT rtkernel $rtk_b kernel/$rtk_b/xnu.macho $rtk_id"
+    done
     kbb=$(conf "$ic" kernel_build_id 2>/dev/null)
     case "$kbb" in ''|-*) kbb="unknown" ;; esac
     if [ -f "$STAGE/image/kernel.kc" ] && mine "$STAGE/image/kernel.kc"; then
@@ -2983,7 +3003,8 @@ do_conf() {
             ' "$CONF_W/engine.prev" > "$CONF_W/engine.new" || die "could not rewrite xnuhost.conf"
             if [ "$c_eng" = ikernel ]; then
                 printf 'engine=ikernel\nsession-mode=takeover\n' >> "$CONF_W/engine.new" || die "could not write engine=ikernel"
-            elif image_engine_is_ikernel; then
+            else
+                # An explicit Hosted XNU pick: with no engine= the switch picks iKernel (OneiOS #529).
                 printf 'engine=xnu\n' >> "$CONF_W/engine.new" || die "could not write engine=xnu"
             fi
             if [ ! -f "$CONF_LIVE" ] && [ ! -s "$CONF_W/engine.new" ]; then

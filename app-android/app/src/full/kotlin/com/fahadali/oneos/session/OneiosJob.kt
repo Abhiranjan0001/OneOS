@@ -16,6 +16,7 @@ import com.fahadali.oneos.core.model.OneiosUpgrade.Stage
 import com.fahadali.oneos.ui.OneiosCrashReports
 import com.fahadali.oneos.ui.OneiosUpgradeReports
 import com.fahadali.oneos.core.model.OneiosFile
+import com.fahadali.oneos.core.model.OneiosGpuSupport
 import com.fahadali.oneos.core.model.OneiosImageChoice
 import com.fahadali.oneos.core.model.OneiosKind
 import com.fahadali.oneos.core.model.OneiosKb
@@ -140,6 +141,16 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
     }
 
     private class Failed(message: String) : IOException(message)
+
+    /** The jobs that still run on a GPU [OneiosGpu] refuses: they read, return to One UI or remove, never stage. */
+    private val GPU_UNSUPPORTED_ALLOWED = setOf(
+        OneiosFlow.Job.CHECK, OneiosFlow.Job.PATCHES, OneiosFlow.Job.RETURN, OneiosFlow.Job.REMOVE,
+        OneiosFlow.Job.REMOVE_OLD_IOS, OneiosFlow.Job.CLEAN_STORAGE, OneiosFlow.Job.RESTORE_KERNEL, OneiosFlow.Job.GUNYAH_RESET,
+    )
+
+    /** This phone's GPU refusal (OneiOS #549) as the last [offered] read it; null when not refused or not read yet. */
+    val gpuUnsupported: OneiosGpuSupport.Result.Unsupported? get() = OneiosGpu.unsupportedCached()
+
     private class PatchReadFailed(cause: Exception) : IOException("The files were installed, but reading the patch list failed.", cause)
 
     @Volatile private var cancelled = false
@@ -161,16 +172,15 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
     /**
      * The other job of the app that runs now, in words; null when none does.
      *
-     * A read-only iOS status check ([readOnly] = true) touches only `/data/local/tmp/oneios`, so it never waits behind
-     * Android's read-only [StageCheck] (the owner, 2026-11-28: "the Android check is waiting, stupid, I don't know what
-     * it waits for"). Mutating jobs still wait so two root jobs never write or switch at the same time.
+     * Read-only Android jobs ([StageCheck], [LogJob], [OldStagesJob.Phase.LISTING]) and read-only iOS storage
+     * measurement ([OneiosStorageJob] when `!saving`) never block iOS storage cleanup or setup actions (#492).
+     * Mutating jobs still wait so two root jobs never write or switch at the same time.
      */
     private fun blocker(readOnly: Boolean = false): String? = when {
-        !readOnly && StageCheck.state.busy -> "An Android system's check"
         PrepareJob.state.busy -> "An Android system's setup"
         LaunchJob.state.busy -> "An Android system's switch"
-        LogJob.state.busy -> "Reading Android logs"
-        OldStagesJob.state.busy -> "Cleaning up old Android stages"
+        OldStagesJob.state.phase == OldStagesJob.Phase.DELETING || OldStagesJob.state.phase == OldStagesJob.Phase.RESTORING ->
+            "Cleaning up old Android stages"
         RemoveJob.state.busy -> "Removing an Android system"
         OneiosChecksJob.state.busy -> "Hardware checks"
         OneiosToolJob.state.busy -> OneiosToolJob.state.let { t ->
@@ -178,8 +188,14 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
             if (what != null) "oneios-tool ($what)" else "An oneios-tool flow"
         }
         OneiosConfJob.state.writing -> "Saving xnuhost.conf (Switches)"
-        OneiosStorageJob.state.busy -> "Managing iOS storage"
+        !readOnly && OneiosStorageJob.state.busy && OneiosStorageJob.state.saving -> "Updating iOS storage limit"
         else -> null
+    }
+
+    /** Exact name of the task currently blocking a new iOS job (including this job's own active step), or null. */
+    internal fun activeBlocker(readOnly: Boolean = false): String? = when {
+        state.busy -> state.message?.takeIf { it.isNotBlank() } ?: "iOS ${state.phase.name.lowercase()}"
+        else -> blocker(readOnly)
     }
 
     private fun othersBusy(readOnly: Boolean = false) = blocker(readOnly) != null
@@ -355,6 +371,8 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
             val devices = OneiosDevices.current(app).devices
             val hostRow = OneiosSystem.hostDeviceFor(devices, facts.model, facts.socProps.model, facts.device)
             val offer = OneiosSystem.offer(facts, devices)
+            // The GPU verdict (OneiOS #549), read here off the main thread so the page shows it from the cache.
+            OneiosGpu.support(app)
             automaticProfile = offer == OneiosSystem.Offer.AUTOMATIC
             takeoverOffered = OneiosSystem.takeoverOfferedOn(profile, hostRow)
             takeoverTested = !automaticProfile && OneiosSystem.takeoverTestedOn(profile, hostRow)
@@ -400,6 +418,7 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
         if (rec != null && rec.matches(st.runtime?.version) && rec.kernelBuildId == runtimeKernel.buildId) {
             rec.kernelFor(kernelBuild)?.let { return it }
         }
+        st.runtimeKernels[kernelBuild]?.let { return it }
         if (kernelBuild in runtimeKernel.buildId || (kernelBuild == OneiosImageChoice.IOS_27.build && rec?.kernels.isNullOrEmpty())) {
             return OneiosStaged.Kernel(kernelBuild, rec?.kernelPath ?: "kernel/xnu.macho", runtimeKernel.buildId)
         }
@@ -428,6 +447,12 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
         if (OneiosUpgradeReports.blocksDuringAppUpdate(kind) && AppUpdater.replacingApp && !state.busy) {
             val why = "Finish or cancel the OneOS app update before updating iOS."
             update(state.copy(last = kind, failed = true, message = why, failure = why, failureAt = null))
+            return
+        }
+        // OneiOS #549: on a GPU iOS cannot run on, nothing is downloaded, staged or switched (before any trace, so
+        // no failure report is queued either). Reading, the way back and removal stay.
+        if (kind !in GPU_UNSUPPORTED_ALLOWED && !state.busy) OneiosGpu.unsupported(ctx)?.let { u ->
+            update(state.copy(last = kind, failed = true, message = u.message, failure = u.message, failureAt = null))
             return
         }
         if (!canStart(readOnly)) {
@@ -589,6 +614,7 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
      */
     internal fun stageLatestForMakeImage(app: Context, unless: String?): OneiosMakeImage.Runtime {
         if (state.busy) return OneiosMakeImage.Runtime.Failed("another iOS job runs")
+        OneiosGpu.unsupported(app)?.let { return OneiosMakeImage.Runtime.Failed(it.message) }
         cancelled = false
         meter.reset()
         update(state.copy(phase = Phase.DOWNLOADING, job = OneiosFlow.Job.DOWNLOAD_RUNTIME, last = null, failure = null, failureAt = null, message = "Looking for the OneiOS runtime…",
@@ -1235,6 +1261,8 @@ object OneiosJob : BackgroundJob<OneiosJob.State>(State(), "oneos-oneios") {
             if (offer == OneiosSystem.Offer.UNAVAILABLE || automatic != automaticProfile) {
                 throw Failed("Device profile changed or unavailable. Recheck this phone before switching.")
             }
+            // OneiOS #549: before anything is staged or One UI stops (job() refused it already; this reads it fresh).
+            (OneiosGpuSupport.unsupported(facts) ?: OneiosGpu.unsupported(app))?.let { throw Failed(it.message) }
             if (automatic && (engine != OneiosEngine.IKERNEL || state.status?.ikernelReady != true)) {
                 throw Failed("Automatic profiles need a current runtime with iKernel and hardware Metal. Update the runtime and try again.")
             }

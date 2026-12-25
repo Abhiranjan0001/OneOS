@@ -1932,6 +1932,9 @@ class OneiosScriptTest {
         """.trimIndent()
         runtimeWith(f, mapOf("ikernel" to "exit 0", "ikernel-gpuhost" to "exit 0", "oneios-tool" to tool))
         assertOk(f.image())
+        // OneiOS #529: no engine= now means iKernel; an explicit Hosted XNU pick is what refuses.
+        File(f.stage, "config").mkdirs()
+        File(f.stage, "config/xnuhost.conf").writeText("engine=xnu\n")
         assertRefused(f.verb(verb), "Select iKernel")
         File(f.stage, "ikernel-root").mkdirs()
         File(f.stage, "ikernel-root/.system-volume").writeText("old")
@@ -2098,6 +2101,9 @@ class OneiosScriptTest {
         assertOk(f.image())
         val calls = File(f.stage, "calls")
         val data = File(f.stage, "ikernel-root/private/var/user").apply { parentFile!!.mkdirs(); writeText("keep") }
+        // OneiOS #529: no engine= now means iKernel; an explicit Hosted XNU pick is what refuses.
+        File(f.stage, "config").mkdirs()
+        File(f.stage, "config/xnuhost.conf").writeText("engine=xnu\n")
         assertRefused(f.verb(verb), "select iKernel first")
         File(f.stage, "config").mkdirs()
         File(f.stage, "config/xnuhost.conf").writeText("engine=ikernel\n")
@@ -2220,7 +2226,8 @@ class OneiosScriptTest {
         // Restore previous reverts to hosted config with its original RAM settings.
         assertOk(conf(f, "restore"))
         assertEquals(before, live.readText())
-        assertEquals(OneiosEngine.XNU, f.verb(OneiosRoot.Verb.STATUS).status.engine)
+        // OneiOS #529: the restored config names no engine and the runtime has iKernel, so iKernel is the engine.
+        assertEquals(OneiosEngine.IKERNEL, f.verb(OneiosRoot.Verb.STATUS).status.engine)
         val trial = f.verb(OneiosRoot.Verb.STATUS, statusArgs).status
         assertEquals(OneiosEngine.IKERNEL, trial.engine)
         assertTrue(trial.ready)
@@ -3428,6 +3435,26 @@ class OneiosScriptTest {
         }
         Files.createSymbolicLink(File(f.stage, "ikernel-macos-root").toPath(), outside.toPath())
         assertFalse(f.verb(OneiosRoot.Verb.STATUS).status.macosRootReady)
+    }
+
+    @Test
+    fun statusReportsStagedMultiBuildKernelsFromDisk() = each { f ->
+        assertOk(f.runtime())
+        val k24c69 = File(f.stage, "runtime/kernel/24C69").apply { mkdirs() }
+        File(k24c69, "xnu.macho").writeBytes(ByteArray(32))
+        File(k24c69, "xnu.macho.build.json").writeText("""{"build_id":"xnu-12377.121.6-ios-27.3-24C69-ded473287616"}""")
+
+        val st = f.verb(OneiosRoot.Verb.STATUS).status
+        val reported = st.runtimeKernels["24C69"]
+        assertTrue("status must emit rtkernel for on-disk 24C69 kernel (#525)", reported != null)
+        assertEquals("kernel/24C69/xnu.macho", reported!!.path)
+        assertEquals("xnu-12377.121.6-ios-27.3-24C69-ded473287616", reported.buildId)
+
+        // Symlinked kernel files must be ignored.
+        val kLink = File(f.stage, "runtime/kernel/24A446").apply { mkdirs() }
+        Files.createSymbolicLink(File(kLink, "xnu.macho").toPath(), File(k24c69, "xnu.macho").toPath())
+        File(kLink, "xnu.macho.build.json").writeText("""{"build_id":"xnu-24A446-link"}""")
+        assertEquals(null, f.verb(OneiosRoot.Verb.STATUS).status.runtimeKernels["24A446"])
     }
 
     private companion object {

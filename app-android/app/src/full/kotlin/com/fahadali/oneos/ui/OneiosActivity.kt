@@ -28,6 +28,7 @@ import com.fahadali.oneos.core.root.OneiosSteps
 import com.fahadali.oneos.session.AppUpdater
 import com.fahadali.oneos.session.OneiosAuto
 import com.fahadali.oneos.session.OneiosConfJob
+import com.fahadali.oneos.session.OneiosGpu
 import com.fahadali.oneos.session.OneiosGunyahPrefs
 import com.fahadali.oneos.session.OneiosIkernelPrefs
 import com.fahadali.oneos.session.OneiosJob
@@ -200,6 +201,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
             OneiosJob.kernelCheckLine(this), input.expectedKernel,
             avail, AppUpdater.state.phase, AppUpdater.snoozedKey(this), OneiosIkernelPrefs.pendingIkernel(this), logsState.exporting,
             OneiosCrashReports.pendingCrash?.sessionKey,
+            OneiosJob.gpuUnsupported,
         )
         if (newShape != shape) {
             shape = newShape
@@ -291,9 +293,15 @@ class OneiosActivity : EdgeToEdgeActivity() {
         }
         val problem = flow.problem
         if (s.offered == false) PrebootCards.row(state, getString(R.string.oneios_not_this_phone_title), getString(R.string.oneios_not_this_phone))
+        // OneiOS #549: why this phone gets no setup and no switch; the job refusal that says the same is not repeated.
+        val gpu = OneiosJob.gpuUnsupported
+        if (gpu != null) PrebootCards.row(state, getString(R.string.oneios_gpu_unsupported_title), OneiosGpu.message(this, gpu))
+        val gpuRefusal = gpu != null && s.failure == gpu.message
         val gunyahReady = s.offered != null && OneiosGunyahPrefs.readyToCheck(this, st)
-        if (idle && problem != null && (s.failed || (!gunyahReady && !problem.isNextStep))) {
+        if (idle && problem != null && !gpuRefusal && (s.failed || (!gunyahReady && !problem.isNextStep))) {
             OneiosErrors.row(this, state, OneiosErrors.root(this, s, problem), fix(problem))
+        } else if (gpu != null) {
+            // Nothing is ready or next on this phone: the GPU card above says why.
         } else if (gunyahReady && idle) {
             PrebootCards.row(state, getString(R.string.oneios_gunyah_prepare_done), getString(R.string.oneios_gunyah_switch_check))
         } else if (flow.ready && idle && s.offered != false) {
@@ -329,8 +337,8 @@ class OneiosActivity : EdgeToEdgeActivity() {
                 chevron = !OneiosJob.automaticProfile,
                 enabled = engineCanChange,
             ) { OneiosActions.askEngine(this) }
-            // macOS has its own page (OneMacOS). Here: the way back to iOS 27 when the next switch starts macOS, else the
-            // way to macOS 27's page on the phones that offer it.
+            // macOS has its own page (OneMacOS, opened from SystemsActivity). On the iOS 27 page, show only the way
+            // back to iOS 27 when the next switch is currently set to start macOS.
             val guestCanChange = idle && !toolBusy && !st.sessionOpen && !st.sessionReturning && !OneiosConfJob.state.busy
             if (st.guestOs == OneiosStatus.GUEST_OS_MACOS) {
                 PrebootCards.row(
@@ -340,10 +348,6 @@ class OneiosActivity : EdgeToEdgeActivity() {
                     chevron = true,
                     enabled = guestCanChange,
                 ) { OneiosConfJob.setGuestOs(this, macos = false) }
-            } else if (OnemacosSystem.supportedHere()) {
-                PrebootCards.row(state, getString(R.string.onemacos_open), getString(R.string.onemacos_open_line), chevron = true) {
-                    startActivity(OnemacosActivity.intent(this))
-                }
             }
             if (activeEngine == OneiosEngine.GUNYAH && st.gunyahPrepareAvailable && !st.gunyahReady) {
                 PrebootCards.row(
@@ -564,6 +568,9 @@ class OneiosActivity : EdgeToEdgeActivity() {
                 spin = true
                 set(b, s.job?.let { OneiosActions.runningTitle(this, it) } ?: getString(R.string.oneios_page_working), enabled = false)
             }
+            // OneiOS #549: a GPU iOS cannot run on: no setup step and no switch (the card above says why).
+            OneiosJob.gpuUnsupported != null && s.status?.sessionOpen != true && s.status?.sessionReturning != true ->
+                set(b, getString(R.string.oneios_gpu_unsupported_title), enabled = false)
             s.offered != null && OneiosGunyahPrefs.readyToCheck(this, s.status) ->
                 set(b, getString(R.string.oneios_switch)) { OneiosSwitchConfirm.show(this) }
             next != null -> {
