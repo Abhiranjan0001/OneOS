@@ -92,9 +92,9 @@ object OneiosGpuSupport {
         }
     }
 
-    /** A phone refused by model number prefix or codename, with its GPU and its OneiOS issue. */
+    /** Match a Samsung family (SM-A346), a specific model (SM-A245F), or an exact codename. */
     data class Known(
-        val modelPrefixes: List<String>,
+        val models: List<String>,
         val devices: List<String>,
         val label: String,
         val gpu: String,
@@ -106,15 +106,18 @@ object OneiosGpuSupport {
             val d = device.trim().lowercase(Locale.ROOT)
             if (d in devices) return true
             // Some builds expose only the Samsung model code, e.g. A346E or A346E/DS.
-            val code = SAMSUNG_MODEL.matchEntire(m)?.groupValues?.get(1) ?: return false
-            return "SM-$code" in modelPrefixes
+            val (family, suffix) = SAMSUNG_MODEL.matchEntire(m)?.destructured ?: return false
+            return "SM-$family" in models || "SM-$family$suffix" in models
         }
     }
 
-    private val SAMSUNG_MODEL = Regex("""(?:SM[-_ ]?)?([AX]\d{3})(?:[A-Z]1?|0)?(?:/DSN?)?""")
+    private val SAMSUNG_MODEL = Regex("""(?:SM[-_ ]?)?([AX]\d{3})([A-Z]1?|0)?(?:/DSN?)?""")
 
     /** The phones of OneiOS issue #549, refused whatever a probe says. */
     val KNOWN: List<Known> = listOf(
+        // #620 and #640 share the MT6789 iKernel restriction. Limit the setup check to the reported identities.
+        Known(listOf("SM-A075F"), listOf("a07"), "Galaxy A07", "Mali-G57 MC2, MT6789", Kind.MISSING_FEATURES, 620),
+        Known(listOf("SM-A245F"), listOf("a24"), "Galaxy A24", "Mali-G57 MC2, MT6789", Kind.MISSING_FEATURES, 640),
         // OneiOS #507: SM-A155M reported Vulkan 1.3; the iKernel GPU host refused it (rt-refused-no-device).
         Known(listOf("SM-A155"), listOf("a15"), "Galaxy A15", "Mali-G57 MC2, MT6789", Kind.NO_DEVICE, 507),
         // OneiOS #505: Vulkan 1.3 reported; refused the same way.

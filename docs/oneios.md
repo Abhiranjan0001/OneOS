@@ -78,13 +78,14 @@ the contract between the two repositories.
 | **Experimental** | Galaxy A55 (SM-A556, a55x, s5e8845, profile a55) | iOS 16.5 (20F66, prelinked with 24A446 XNU) | Hosted only. Requires a OneiOS runtime with the galaxy-a55 row from [OneiOS #209](https://github.com/akshaynexus/OneiOS/pull/209). Contributor-reported boot and brightness on SM-A556E; this combined build has not been tested on hardware. |
 | **Automatic, untested** | Unlisted ARM64 devices with a model and codename | iOS 27 | Requires iKernel, DRM takeover, hardware Metal and explicit untested-device and takeover acknowledgements. |
 | **Unavailable** | Missing identity, incompatible ABI, disabled or conflicting device profiles | — | No automatic offer. |
-| **GPU not supported** | Galaxy A15 (`SM-A155`, `a15`), A16 (`SM-A165`, `a16`), A17 (`SM-A175`, `a17`), A26 (`SM-A266`, `a26x`), A33 (`SM-A336`, `a33x`), A34 (`SM-A346`, `a34x`), Tab S9 FE Wi-Fi (`SM-X510`, `gts9fewifi`), Tab A9 (`SM-X115`, `gta9`), Moto G06 (`lagos`) and Mali GPUs reporting Vulkan below 1.3 | — | OneOS stops setup and switching. Follow [OneiOS #549](https://github.com/akshaynexus/OneiOS/issues/549). |
+| **GPU not supported** | Galaxy [A07](https://github.com/akshaynexus/OneiOS/issues/620) (`SM-A075F`, `a07`), A15 (`SM-A155`, `a15`), A16 (`SM-A165`, `a16`), A17 (`SM-A175`, `a17`), [A24](https://github.com/akshaynexus/OneiOS/issues/640) (`SM-A245F`, `a24`), A26 (`SM-A266`, `a26x`), A33 (`SM-A336`, `a33x`), A34 (`SM-A346`, `a34x`), Tab S9 FE Wi-Fi (`SM-X510`, `gts9fewifi`), Tab A9 (`SM-X115`, `gta9`), Moto G06 (`lagos`) and Mali GPUs reporting Vulkan below 1.3 | — | OneOS stops setup and switching. Follow [OneiOS #549](https://github.com/akshaynexus/OneiOS/issues/549). |
 
 **GPU not supported.** iKernel needs hardware Metal. Before setup, OneOS checks the model family (including
 regional codes such as `SM-A346E` and `A346E`), exact codename and Android's Vulkan version without root. A driver
 can advertise Vulkan 1.3 and still lack required features. On the [Galaxy A34](https://github.com/akshaynexus/OneiOS/issues/614)
 the runtime reported missing `shaderOutputLayer` and 512 compute workgroup invocations where it needs 1024.
-Sharing a GPU family or chip with one of these devices is insufficient to block another device.
+For the A07 and A24, iOS setup and reporting check the full model code ending in `F` or the exact codename
+listed above. Sharing a GPU family or chip with one of these devices is insufficient to block another device.
 
 On other models, OneOS also recognizes `ONEIOS_GPU_UNSUPPORTED` from the runtime during status and switch checks.
 Older runtimes must show a specific hardware Metal capability failure, including the clipped

@@ -50,8 +50,32 @@ class OneiosGpuSupportTest {
     }
 
     @Test
+    fun galaxyA07AndA24RefuseSetupAndReportsOnTheReportedModels() {
+        for ((model, device, issue) in listOf(Triple("SM-A075F", "a07", 620), Triple("SM-A245F", "a24", 640))) {
+            val facts = Facts(model, device, "MT6789", "mali", "Mali-G57 MC2", "1.3.0")
+            val u = unsupported(facts)
+            assertEquals(issue, u.issue)
+            assertEquals(Kind.MISSING_FEATURES, u.kind)
+            assertTracked(u)
+            assertEquals(u, OneiosGpuSupport.evaluateIkernel(facts))
+            assertEquals(issue, unsupported(Facts(model = model)).issue)
+            assertEquals(issue, unsupported(Facts(model = model.removePrefix("SM-").lowercase() + "/DS")).issue)
+            assertEquals(issue, unsupported(Facts(device = device.uppercase())).issue)
+            assertTrue(OneiosGpuSupport.knownReportDevice("$model ($device) · Android 17"))
+            val report = OneiosTrackerReport.Payload("", "GPU check failed", "", "1", "2", model)
+            assertTrue(runCatching { OneiosTrackerReport.jsonBody(report) }.exceptionOrNull() is OneiosTrackerReport.UnsupportedGpu)
+            val legacy = report.copy(deviceModel = "unknown", settings = listOf("auto-codename=$device"))
+            assertTrue(runCatching { OneiosTrackerReport.rawMetadataHeader(legacy) }.exceptionOrNull() is OneiosTrackerReport.UnsupportedGpu)
+        }
+    }
+
+    @Test
     fun similarModelsAndSharedChipsWithoutEvidenceStayEligible() {
         for (facts in listOf(
+            Facts("SM-A075M", "a07_other", "MT6789", "mali", "Mali-G57 MC2", "1.3.0"),
+            Facts("SM-A245M", "a24_other", "MT6789", "mali", "Mali-G57 MC2", "1.3.0"),
+            Facts("A245FXXSEGZK2", "a24x"),
+            Facts("SM-A076B", "a07x"),
             Facts("SM-X610", "gts9fepwifi", "s5e8835", "mali", "Mali-G68", "1.3.0"),
             Facts("SM-A356B", "a35x", "s5e8835", "mali", "Mali-G68", null),
             Facts("SM-X110", "gta9wifi", "MT6789", "mali", "Mali-G57 MC2", "1.3.0"),
@@ -198,6 +222,7 @@ class OneiosGpuSupportTest {
 
     @Test
     fun xclipseIsNotJudgedByTheMaliRule() {
+        assertEquals(Result.Supported, OneiosGpuSupport.evaluate(Facts("SM-A556E", "a55x", "s5e8845", "samsung", "Samsung Xclipse 530", "1.3.0")))
         // Galaxy A56 (Exynos 1580, Xclipse 540) and an S24 Exynos (Xclipse 940), even with an old Vulkan version.
         assertEquals(Result.Supported, OneiosGpuSupport.evaluate(Facts("SM-A566B", "a56x", "s5e8855", "samsung", "Samsung Xclipse 540", "1.3.0")))
         assertEquals(Result.Supported, OneiosGpuSupport.evaluate(Facts("SM-S921B", "e1s", "s5e9945", "samsung", "", "1.1.0")))
@@ -238,6 +263,8 @@ class OneiosGpuSupportTest {
             assertTrue(u.ikernelMessage.contains("OpenCode, Claude, or Codex"))
         }
         for (facts in listOf(
+            Facts("SM-A576B", "a57x", "s5e8865", "samsung", "Samsung Xclipse", "1.3.0"),
+            Facts("SM-S9010", "r0q", "SM8450", "adreno", "Adreno (TM) 730", "1.3.0"),
             Facts("SM-S928B", "e3q", "SM8650", "adreno", "Adreno (TM) 750", "1.3.0"),
             Facts("SM-S938B", "pa3q", "SM8750", "adreno", "Adreno (TM) 830", "1.3.0"),
             Facts("SM-S948U", "m3q", "SM8850", "adreno", "Adreno (TM) 840", "1.3.0"),
