@@ -229,6 +229,8 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
             statusProblem?.let { return problem(it) }
             // Update the kernel: what it needs before the tool starts (an image set of the pinned build, a runtime with a kernel).
             val status = OneiosStatus.parse(statusLines)
+            OneiosGpu.checked(status)
+            if (flow.mode == "work") OneiosGpu.unsupported(app)?.let { return problem(it.message) }
             upgrade?.installed(status)
             if (flow == Flow.KERNEL) update(state.copy(stepDetail = "Checking kernel pairing files…"))
             val kernel = if (flow == Flow.KERNEL) kernelUpdate(app, status) ?: return else null
@@ -367,7 +369,10 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
      */
     private fun kernelUpdate(app: Context, st: OneiosStatus): OneiosKernelUpdate? {
         val profile = OneiosJob.phoneProfile(app)
-        val build = OneiosImageChoice.kernelBuildOf(profile, st.image?.build ?: OneiosImageChoice.IOS_27.build)
+        val build = OneiosJob.hostedKernelBuild(app, st) ?: run {
+            problem("Select Hosted XNU with an iOS image before updating its kernel.")
+            return null
+        }
         val kb = try {
             OneiosJob.kbInputs(st, build)
         } catch (e: Exception) {
@@ -377,7 +382,7 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
         val kernel = OneiosJob.stagedKernel(app, st, build)
         OneiosManifests.updateProblem(st.image?.build, kb, kernel != null, profile)?.let { problem(it); return null }
         val ipswProfile = OneiosImageChoice.ipswProfileOf(build) ?: run {
-            problem("this OneOS knows no IPSW profile for $build, whose kernelcache the update fetches: update OneOS")
+            problem("OneiOS knows no IPSW profile for $build, whose kernelcache the update fetches: update OneiOS")
             return null
         }
         return OneiosKernelUpdate(S, kb, kernel!!.path, OneiosImageChoice.kbDirOf(build), ipswProfile, OneiosImageChoice.kernelcacheMemberOf(build))
@@ -532,7 +537,7 @@ object OneiosToolJob : BackgroundJob<OneiosToolJob.State>(State(), "oneos-oneios
                     // The iOS screens: the new image set, and what is next (the switch).
                     val status = io.status()
                     OneiosJob.statusRead(app, status)
-                    status.getOrNull()?.takeUnless { stop }?.let { installed ->
+                    status.getOrNull()?.takeUnless { stop || OneiosGpu.unsupportedCached() != null }?.let { installed ->
                         runCatching {
                             OneiosNativeKit.ensure(installed) { verb, args ->
                                 if (stop) throw java.io.IOException("stopped")

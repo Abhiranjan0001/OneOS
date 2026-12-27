@@ -11,7 +11,8 @@
 #
 #   status [ikernel-metal]      read only: what is staged, Gunyah readiness, the session, whether
 #                               a switch would start (oneios_switch.sh --check, quick: by the
-#                               files' ids, nothing hashed; the switch hashes)
+#                               files' ids, the switch hashes). Reports the selected engine, explicit
+#                               configuration and installed native build independently of the hosted image.
 #   begin <runtime|image>       start staging one of them into <kind>.new
 #   receive <runtime|image> <path> <bytes> <sha256> <mode>
 #                               stdin: exactly <bytes> bytes of <path>
@@ -88,7 +89,7 @@
 #     Restore supported cache files with the verified runtime tool, then verify; never start a session.
 #   update-ikernel
 #     Download, migrate and verify native iOS 27.3. Switching is a separate user action.
-#     With no native iOS yet, it first makes the 24B156 one from the staged image.
+#     Only initial preparation needs the staged image. Installed roots use the verified native build.
 #   remove-old-ios
 #     Delete the iOS copy the 27.3 update replaced, once 27.3 is installed and whole (or unused .v54-* leftovers when
 #     no native iKernel root is installed). Works on any selected engine while iOS is stopped.
@@ -103,12 +104,11 @@
 #     Delete the Gunyah guest, its iOS data and what a failed setup left. The installed iOS image stays.
 #   ikernel-storage show|auto|<GiB>
 #     Read iKernel storage or change the shared capacity while iOS is stopped.
-#   storage show
-#     Read only: what iOS uses on the phone, one line per id (KiB), and the free space.
-#   storage clean <downloads|kernel-backup|ikernel|hosted-data|remove-macos>...
-#     Delete unfinished downloads and old caches, the replaced kernel backup, unused engine data (ikernel only when
-#     Hosted XNU/Gunyah is selected; hosted-data only when iKernel/Gunyah is selected), or the experimental macOS root
-#     and scratch (remove-macos, never touching iOS ikernel-root). Never deletes what is in use.
+#   storage show [selected-id...]
+#     Read only. Count allocated KiB once, charging links to retained files before the selection.
+#   storage clean <downloads|old-builds|kernel-backup|ikernel|hosted-data|remove-macos|hosted-image-FINGERPRINT>...
+#     Delete the selected groups only. Dropping the hosted system requires the measured image identity,
+#     a switch that supports a standalone iOS root and a verified, selected native iKernel installation.
 #   switch <versionCode> <ack> [hosted|takeover] [xnu|ikernel|ikernel-metal|gunyah]
 #                               the preflight, then the session, detached, in
 #                               init's mount namespace (ack 1 = the
@@ -120,8 +120,8 @@
 #                               requires the automatic profile and hardware
 #                               graphics confirmation; gunyah = the Gunyah
 #                               runtime of OneiOS (by Cris), hosted, exports
-#                               ONEIOS_ENGINE=gunyah; hosted/xnu or omitted:
-#                               xnuhost.conf decides)
+#                               ONEIOS_ENGINE=gunyah; explicit xnu selects
+#                               Hosted XNU. With no engine, xnuhost.conf decides)
 #   return                      Back to One UI: runs oneios_return.sh, detached,
 #                               in init's mount namespace. With no open session
 #                               that script does nothing
@@ -342,15 +342,16 @@ macos_active_root_ready() {
     fi
     return 1
 }
-# Effective runtime engine from image defaults and mutable config/xnuhost.conf (last wins; default xnu).
-conf_engine_read() {
+# An explicit engine survives app reinstalls and takes precedence over the runtime default.
+configured_engine() {
     set --
     for cf in "$STAGE/image/xnuhost.conf" "$STAGE/image/overlay/userland/xnuhost.conf" "$STAGE/config/xnuhost.conf"; do
         [ -f "$cf" ] && [ ! -L "$cf" ] && mine "$cf" && set -- "$@" "$cf"
     done
-    ce=
-    [ $# -eq 0 ] || ce=$(conf_engine_from "$@")
-    case "$ce" in
+    [ $# -eq 0 ] || conf_engine_from "$@"
+}
+effective_engine() {
+    case "$1" in
         ikernel) echo ikernel ;;
         "")
             # No engine= anywhere: oneios_switch.sh picks iKernel on every phone whose staged runtime has
@@ -363,14 +364,7 @@ conf_engine_read() {
         *) echo xnu ;;
     esac
 }
-image_engine_is_ikernel() {
-    set --
-    for cf in "$STAGE/image/xnuhost.conf" "$STAGE/image/overlay/userland/xnuhost.conf"; do
-        [ -f "$cf" ] && [ ! -L "$cf" ] && mine "$cf" && set -- "$@" "$cf"
-    done
-    [ $# -gt 0 ] || return 1
-    [ "$(conf_engine_from "$@")" = ikernel ]
-}
+conf_engine_read() { effective_engine "$(configured_engine)"; }
 # Fast check (no hashing): a staged runtime executable exists, is plain, root-owned, executable, and listed in runtime.sha256.
 runtime_bin_present() { # <relpath>
     [ -d "$STAGE/runtime" ] && mine "$STAGE/runtime" && [ -f "$STAGE/runtime.sha256" ] && mine "$STAGE/runtime.sha256" || return 1
@@ -602,9 +596,11 @@ do_status() {
     ik_gpu=0
     runtime_bin_present bin/ikernel && ik_has=1
     runtime_bin_present bin/ikernel-gpuhost && ik_gpu=1
-    ik_engine=$(conf_engine_read)
+    ik_configured=$(configured_engine)
+    ik_engine=$(effective_engine "$ik_configured")
     [ "${1:-}" != ikernel-metal ] || ik_engine=ikernel
     say "@@RESULT engine $ik_engine $ik_has $ik_gpu"
+    [ -z "$ik_configured" ] || say "@@RESULT engine-explicit 1"
     if macos_root_ready; then say "@@RESULT macos-root ready"; else say "@@RESULT macos-root missing"; fi
     ik_guest=$(guest_os_read)
     say "@@RESULT guest-os $ik_guest"
@@ -659,8 +655,10 @@ do_status() {
         host_info_probe ""
         say "@@RESULT ready 0 macOS root is not prepared yet: prepare macOS root or select iOS"
     elif [ -f "$STAGE/oneios_switch.sh" ] && mine "$STAGE/oneios_switch.sh"; then
-        if [ "$ik_engine" = ikernel ] && [ "$ik_guest" = macos ]; then
-            export ONEIOS_ENGINE=ikernel ONEIOS_SESSION_MODE=takeover ONEIOS_GUEST_OS=macos
+        # Pass exactly the same native choice to quick preflight and the actual switch.
+        if [ "$ik_engine" = ikernel ]; then
+            export ONEIOS_ENGINE=ikernel ONEIOS_SESSION_MODE=takeover
+            [ "$ik_guest" != macos ] || export ONEIOS_GUEST_OS=macos
         fi
         if [ -n "$T" ]; then
             exec 3>&1
@@ -2166,18 +2164,16 @@ do_update_ikernel() {
     stage_ok
     session_open && refuse "an iOS session is running: return to One UI first"
     require_unmounted_stage
-    say "@@STEP Checking the staged runtime and image…"
-    [ "$(conf_engine_read)" = ikernel ] || refuse "Select iKernel before updating native iOS."
+    say "@@STEP Checking the staged runtime and native iOS…"
+    [ "$(conf_engine_read)" = ikernel ] && [ "$(guest_os_read)" = ios ] || refuse "Select iKernel before updating native iOS."
     mine "$STAGE/runtime/bin" && runtime_bin_present bin/oneios-tool ||
         refuse "Update the OneiOS runtime first."
     tool_check
     ikernel_bins_ok
-    image_check
-    ib=$(conf "$STAGE/image.conf" build 2>/dev/null)
-    mine "$STAGE/image" && mine "$STAGE/image.conf" && { [ "$ib" = 24B156 ] || [ "$ib" = 24C69 ]; } ||
-        refuse "The iOS 27.3 update needs an iPhone18,2 24B156 or 24C69 image."
-
-    if [ ! -e "$STAGE/ikernel-root" ]; then
+    if [ ! -e "$STAGE/ikernel-root" ] && [ ! -L "$STAGE/ikernel-root" ]; then
+        image_check
+        mine "$STAGE/image" && mine "$STAGE/image.conf" && [ "$(conf "$STAGE/image.conf" build)" = 24B156 ] ||
+            refuse "The iOS 27.3 update needs an iPhone18,2 24B156 image for initial preparation."
         say "@@STEP Preparing iKernel from your iOS image…"
         report=$("$TOOL_BIN" phone ikernel prepare-v54 --local "$STAGE" </dev/null 2>&1) || {
             reason=$(ikernel_reason "$report")
@@ -2185,6 +2181,13 @@ do_update_ikernel() {
             exit "$EXIT_REFUSED"
         }
     fi
+
+    # A pre-existing root is independent of image/. Require the verified tool to identify the
+    # installed firmware again before migration, even if status just checked it.
+    mine "$STAGE/ikernel-root" && [ -f "$STAGE/ikernel-root/.system-volume" ] &&
+        installed=$("$TOOL_BIN" phone ikernel update-v54 --local "$STAGE" --check </dev/null 2>/dev/null) &&
+        [ "$installed" = "iKernel: installed 24B156" ] ||
+        refuse "The iOS 27.3 update needs a verified native 24B156 installation."
 
     # Keep the tool's exit status through the progress pipe. Never relay raw
     # tool output as a protocol line, even on download or validation failure.
@@ -2209,7 +2212,7 @@ do_remove_old_ios() {
     [ $# -eq 0 ] || usage "remove-old-ios"
     stage_ok
     session_open && refuse "Return to One UI before deleting the old iOS copy."
-    require_unmounted_stage
+    storage_idle
     if [ ! -e "$STAGE/ikernel-root" ] && [ ! -L "$STAGE/ikernel-root" ]; then
         old_list=$(old_ios_paths)
         if [ -z "$old_list" ]; then
@@ -2217,11 +2220,28 @@ do_remove_old_ios() {
             say "@@OK remove-old-ios"
             return 0
         fi
-        say "@@STEP Deleting leftover old iOS files…"
-        old_kib=$(du -sk $old_list 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s + 0 }')
-        for p in $old_list; do
-            rm -rf "$p" || die "could not delete ${p##*/}"
+        # Without a verified active installation we cannot identify an old Data tree.
+        # Only a leftover transfer directory may be removed in this case.
+        for slot in $old_list; do
+            for sub in root disks .removing-root .removing-disks .prepare; do
+                [ ! -e "$slot/$sub" ] && [ ! -L "$slot/$sub" ] ||
+                    refuse "Restore or verify the native iOS installation before deleting its old copy."
+            done
         done
+        say "@@STEP Deleting leftover old iOS files…"
+        set --
+        for p in $old_list; do
+            [ -d "$p/firmware" ] && mine "$p/firmware" || refuse "Could not verify old firmware files."
+            for fw in "$p/firmware"/*; do
+                [ -f "$fw" ] && [ ! -L "$fw" ] && [ "${fw##*/}" != profile.toml ] || continue
+                set -- "$@" "$fw"
+            done
+        done
+        [ $# -gt 0 ] || refuse "No removable firmware downloads were found."
+        sizes=$(du -sk "$@" 2>/dev/null) || refuse "Could not measure the old downloads."
+        old_kib=$(printf '%s\n' "$sizes" | awk '{ s += $1 } END { printf "%.0f", s + 0 }')
+        for fw in "$@"; do rm -f "$fw" || die "could not delete an old iOS transfer"; done
+        for p in $old_list; do rmdir "$p/firmware" "$p" 2>/dev/null || :; done
         old_bytes=$(awk -v k="$old_kib" 'BEGIN { printf "%.0f", k * 1024 }')
         say "@@RESULT native-old-freed $old_bytes"
         say "@@OK remove-old-ios"
@@ -2455,6 +2475,8 @@ do_ikernel_storage() {
     session_open && refuse "Return to One UI before managing iOS storage."
     require_unmounted_stage
     [ "$(conf_engine_read)" = ikernel ] || refuse "Select iKernel first."
+    [ "$(guest_os_read)" = ios ] || refuse "Select the iOS guest before managing iOS storage."
+    if [ $# -gt 0 ]; then storage_idle; fi
     mine "$STAGE/runtime/bin" && runtime_bin_present bin/oneios-tool ||
         refuse "Install the latest OneiOS runtime to manage iOS storage."
     tool_check
@@ -2484,7 +2506,8 @@ do_ikernel_storage() {
 active_kb_dir() {
     ib=$(conf "$STAGE/image.conf" build 2>/dev/null)
     case "$ib" in
-        ''|24A446|20F66) echo "$STAGE/kb" ;;
+        '') return 0 ;;
+        24A446|20F66) echo "$STAGE/kb" ;;
         *) echo "$STAGE/kb-$ib" ;;
     esac
 }
@@ -2493,7 +2516,8 @@ active_kb_dir() {
 # slots that contain only the tiny firmware/profile.toml receipt kept by old-v54).
 old_ios_paths() {
     for d in "$STAGE"/.v54-*; do
-        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        [ -d "$d" ] && mine "$d" || continue
+        case "${d##*/.v54-}" in ''|*[!A-Z0-9]*) continue ;; esac
         has_old=0
         for sub in "$d/root" "$d/disks" "$d/.removing-root" "$d/.removing-disks" "$d/.prepare"; do
             [ ! -e "$sub" ] && [ ! -L "$sub" ] || { has_old=1; break; }
@@ -2517,107 +2541,308 @@ native_kit_present() {
         [ -s "$STAGE/sapd-kit/sapd-ios" ]
 }
 
-# The paths of one storage id, one a line. None has a space, and a link among them is removed, never followed.
-#   downloads       unfinished downloads/imports, old build caches (make/, inactive kb-*), interrupted repairs
-#   kernel-backup   the kernel set an update replaced (restore kernel needs it)
-#   ikernel         the native iKernel root, disks and scratch (only cleanable when another engine is selected)
-#   hosted-data     Hosted XNU's writable data volume (only cleanable when another engine is selected)
-storage_paths() { # <id>
-    case "$1" in
-        downloads)
-            act_kb=$(active_kb_dir)
-            set -- "$STAGE"/image.new "$STAGE"/image.new.sha256 "$STAGE"/image.new.ids "$STAGE"/runtime.new \
-                "$STAGE"/runtime.new.sha256 "$STAGE"/runtime.new.ids "$STAGE"/image.old-* "$STAGE"/runtime.old-* \
-                "$STAGE"/make "$STAGE"/make-kernel "$STAGE"/corefetch "$STAGE"/tmp-bundle \
-                "$STAGE"/.ikernel-prepare "$STAGE"/.ikernel-cryptex-repair "$STAGE"/.ikernel-launchd-repair \
-                "$STAGE".trash-*
-            native_kit_present || set -- "$@" "$STAGE/sapd-kit"
-            for p in "$@"; do
-                if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi
-            done
-            for p in "$STAGE"/kb "$STAGE"/kb-*; do
-                [ -e "$p" ] || [ -L "$p" ] || continue
-                [ "$p" = "$act_kb" ] || echo "$p"
-            done
-            return 0 ;;
-        kernel-backup) set -- "$STAGE"/kernel.prev "$STAGE"/kernel.cur-* ;;
-        gunyah) set -- "$T/data/local/tmp/oneos-ios" "$T/data/local/tmp/.oneos-ios.prepare" ;;
-        image)
-            set -- "$STAGE"/image "$(active_kb_dir)"
-            if native_kit_present; then set -- "$@" "$STAGE/sapd-kit"; fi ;;
-        runtime) set -- "$STAGE"/runtime ;;
-        hosted-data) set -- "$STAGE"/data ;;
-        ikernel) set -- "$STAGE"/ikernel-root "$STAGE"/disks "$STAGE"/ikernel-scratch "$STAGE"/.v54-exchange ;;
-        remove-macos) set -- "$STAGE"/ikernel-macos-root "$STAGE"/ikernel-macos-scratch ;;
-        old-ios) old_ios_paths; return 0 ;;
-        *) return 0 ;;
-    esac
-    for p in "$@"; do
-        if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi
+# Recheck immediately before a write. An unfinished exchange still needs both installations.
+storage_idle() {
+    stage_ok
+    session_open && refuse "an iOS session is running: return to One UI first"
+    require_unmounted_stage
+    [ -z "$(tool_pids "")" ] || refuse "a download or build is still running: let it finish or stop it first"
+    for pending in "$STAGE"/.v54-exchange "$STAGE"/kernel.cur-*; do
+        [ ! -e "$pending" ] && [ ! -L "$pending" ] ||
+            refuse "An iOS update or kernel restore is incomplete. Finish it before cleaning up."
     done
 }
 
-do_storage() {
-    case "${1:-}" in
-        show) [ $# -eq 1 ] || usage "storage show" ;;
-        clean)
-            shift
-            [ $# -ge 1 ] || usage "storage clean <downloads|kernel-backup|ikernel|hosted-data|remove-macos>..."
-            for id in "$@"; do
-                case "$id" in downloads|kernel-backup|ikernel|hosted-data|remove-macos) ;; *) usage "storage clean: '$id' cannot be deleted here" ;; esac
-            done
-            storage_clean "$@"
-            return ;;
-        *) usage "storage show|clean <id>..." ;;
+# Only the immutable system and its three receipts. Keep data.img, the native scratch space in data/,
+# the complete SAPD kit, previous kernel and all caches separate. A link or legacy setting in the
+# image could redirect a read or change the effective engine on removal. Keep that image intact.
+storage_image_key() {
+    [ "$(conf_engine_read)" = ikernel ] && [ "$(guest_os_read)" = ios ] || return 1
+    [ -f "$STAGE/oneios_switch.sh" ] && mine "$STAGE/oneios_switch.sh" &&
+        grep -qx 'ONEIOS_IKERNEL_WITHOUT_IMAGE=1' "$STAGE/oneios_switch.sh" || return 1
+    [ -d "$STAGE/image" ] && mine "$STAGE/image" && [ -f "$STAGE/image.conf" ] && mine "$STAGE/image.conf" &&
+        (image_check) >/dev/null 2>&1 || return 1
+    for dir in "$STAGE/image/overlay" "$STAGE/image/overlay/userland" "$STAGE/config" "$STAGE/data" "$STAGE/data/ikernel-scratch"; do
+        [ -e "$dir" ] || [ -L "$dir" ] || continue
+        [ -d "$dir" ] && mine "$dir" || return 1
+    done
+    for cfg in "$STAGE/image/xnuhost.conf" "$STAGE/image/overlay/userland/xnuhost.conf"; do
+        [ ! -L "$cfg" ] && [ ! -e "$cfg" ] || return 1
+    done
+    if [ -e "$STAGE/config/xnuhost.conf" ] || [ -L "$STAGE/config/xnuhost.conf" ]; then
+        [ -f "$STAGE/config/xnuhost.conf" ] && mine "$STAGE/config/xnuhost.conf" || return 1
+        case "$(conf_val_from ikernel-os "$STAGE/config/xnuhost.conf")" in
+            ''|auto|ios) ;;
+            *) return 1 ;;
+        esac
+        case "$(conf_val_from ikernel-root "$STAGE/config/xnuhost.conf")" in
+            ''|/data/ikernel-root|/data/ikernel-root/) ;;
+            *) return 1 ;;
+        esac
+        case "$(storage_guest_path ikernel-scratch)" in
+            "$STAGE/image"|"$STAGE/image/"*|*/../*|*//*) return 1 ;;
+        esac
+    fi
+    for dir in runtime/bin ikernel-root disks; do
+        [ -d "$STAGE/$dir" ] && mine "$STAGE/$dir" || return 1
+    done
+    for file in ikernel-root/.system-volume ikernel-root/private/var/.data-volume disks/disk0s1; do
+        [ -f "$STAGE/$file" ] && mine "$STAGE/$file" || return 1
+    done
+    [ "$(od -An -tx1 -j32 -N4 "$STAGE/disks/disk0s1" 2>/dev/null | tr -d ' \n')" = 4e585342 ] || return 1
+    # A rebuilt copy of the same version must also get a new confirmation.
+    storage_ids=$(stat -c '%d:%i:%s:%Y' "$STAGE/image" "$STAGE/image.conf" "$STAGE/image.ids" "$STAGE/image.sha256" \
+        "$STAGE/ikernel-root" "$STAGE/disks/disk0s1" 2>/dev/null) || return 1
+    printf '%s\n' "$storage_ids" | sha256sum | cut -d' ' -f1
+}
+
+# Match the standalone switch's exact one-line protocol, including Android's optional linker warnings.
+storage_v54_check() {
+    out=$("$TOOL_BIN" phone ikernel "$1" --local "$STAGE" --check </dev/null 2>&1) || return 1
+    printf '%s\n' "$out" | awk '!/^WARNING: linker: / { count++; result = $0 }
+        END { if (count == 1) print result }'
+}
+
+storage_verify_native() {
+    [ "$(storage_image_key)" = "$1" ] || refuse "The image or iKernel installation changed. Check iOS storage again."
+    mine "$STAGE/runtime/bin" && runtime_bin_present bin/oneios-tool ||
+        refuse "Install the latest OneiOS runtime before removing the Hosted XNU image."
+    tool_check
+    ikernel_bins_ok
+    installed=$(storage_v54_check update-v54) ||
+        refuse "Could not verify the installed iKernel build."
+    case "$installed" in
+        'iKernel: installed 24B156'|'iKernel: installed 24C69') ;;
+        *) refuse "A verified native iOS 27.2.1 or 27.3 installation is required." ;;
     esac
-    say "@@STEP Measuring iOS storage…"
-    # One du over everything: a file linked into two places (the Gunyah guest and make/inputs use the installed image)
-    # counts once, where it comes first. What is in use comes first, so each later number is what deleting it really frees.
-    known=" $(for id in image runtime hosted-data ikernel remove-macos old-ios kernel-backup downloads; do storage_paths "$id"; done | tr '\n' ' ') "
-    {
-        for id in image runtime hosted-data ikernel remove-macos other gunyah old-ios kernel-backup downloads; do
-            if [ "$id" = other ]; then
-                for p in "$STAGE"/* "$STAGE"/.[!.]*; do
-                    [ -e "$p" ] || continue
-                    case "$known" in *" $p "*) ;; *) echo "other $p" ;; esac
-                done
-            else
-                storage_paths "$id" | sed "s|^|$id |"
-            fi
+    # prepare-v54 checks the loader and the configured default root before reporting either kind of refresh.
+    checked=$(storage_v54_check prepare-v54) ||
+        refuse "The native iOS installation needs repair. Keep the Hosted XNU image."
+    case "$checked" in
+        'iKernel root ready'|'iKernel root needs preparation before takeover (refresh iOS storage)'|\
+        'iKernel root needs preparation before takeover (V54 guest update)') ;;
+        *) refuse "Prepare and verify the native iOS installation before deleting the Hosted XNU image." ;;
+    esac
+}
+
+# The runtime binds the stage over /data. A custom guest root or scratch directory can live inside an
+# otherwise disposable folder, including a build cache. Keep that entire folder in the retained group.
+storage_guest_path() {
+    key=$1
+    set --
+    for cfg in "$STAGE/image/xnuhost.conf" "$STAGE/image/overlay/userland/xnuhost.conf" "$STAGE/config/xnuhost.conf"; do
+        [ -f "$cfg" ] && mine "$cfg" && set -- "$@" "$cfg"
+    done
+    [ $# -gt 0 ] || return 0
+    value=$(conf_val_from "$key" "$@")
+    case "$value" in
+        /data/local/tmp/oneios/*) value="$STAGE/${value#/data/local/tmp/oneios/}" ;;
+        /data/*) value="$STAGE/${value#/data/}" ;;
+        *) return 0 ;;
+    esac
+    readlink -f "$value" 2>/dev/null || printf '%s\n' "$value"
+}
+
+# One inventory for measurement and deletion. Only exact staging names and generated numeric suffixes
+# enter a deletable group. Never expand an inventory line as shell words or follow a linked parent.
+storage_inventory() {
+    active_kb=$(active_kb_dir)
+    slots=$(old_ios_paths)
+    custom_root=$(storage_guest_path ikernel-root)
+    custom_scratch=$(storage_guest_path ikernel-scratch)
+    for entry in "$STAGE"/* "$STAGE"/.[!.]* "$STAGE"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "$entry" in *'
+'*) return 1 ;; esac
+        name=${entry##*/}
+        id=other
+        case "$name" in
+            image|image.conf|image.ids|image.sha256) id=image ;;
+            runtime) id=runtime ;;
+            data)
+                if [ -d "$entry" ] && mine "$entry"; then
+                    for file in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+                        [ -e "$file" ] || [ -L "$file" ] || continue
+                        case "$file" in *'
+'*) return 1 ;; esac
+                        part=other
+                        if [ "${file##*/}" = data.img ] && [ -f "$file" ] && mine "$file"; then part=hosted-data; fi
+                        printf '%s %s\n' "$part" "$file"
+                    done
+                    continue
+                fi ;;
+            ikernel-root|disks|ikernel-scratch) id=ikernel ;;
+            ikernel-macos-root|ikernel-macos-scratch) id=remove-macos ;;
+            .v54-firmware-24B156|.v54-firmware-24C69)
+                # Fresh preparation downloads, separate from the .v54-BUILD installation slots.
+                if [ -d "$entry" ] && mine "$entry" && [ ! -e "$entry/root" ] && [ ! -e "$entry/disks" ]; then
+                    id=downloads
+                fi ;;
+            .v54-*)
+                for slot in $slots; do
+                    [ "$entry" = "$slot" ] || continue
+                    [ ! -e "$slot/.prepare" ] && [ ! -L "$slot/.prepare" ] || continue
+                    id=old-ios
+                    if [ ! -d "$STAGE/ikernel-root" ]; then
+                        for sub in root disks .removing-root .removing-disks; do
+                            [ ! -e "$slot/$sub" ] && [ ! -L "$slot/$sub" ] || id=other
+                        done
+                    fi
+                done ;;
+            kernel.prev) id=kernel-backup ;;
+            image.new|image.new.sha256|image.new.ids|runtime.new|runtime.new.sha256|runtime.new.ids|\
+            make|make-kernel|corefetch|corefp-fetch|tmp-bundle) id=downloads ;;
+            sapd-kit) native_kit_present || id=downloads ;;
+            image.old-*|runtime.old-*) if is_dec "${name#*.old-}"; then id=old-builds; fi ;;
+            kb|kb-*)
+                if [ "$entry" != "$active_kb" ] && { [ "$name" = kb ] || kbd_ok "$name" >/dev/null; }; then
+                    id=old-builds
+                fi ;;
+        esac
+        case "$id" in
+            downloads|old-builds|kernel-backup)
+                case "$custom_root/" in "$entry/"*) id=other ;; esac
+                case "$custom_scratch/" in "$entry/"*) id=other ;; esac ;;
+        esac
+        if [ "$id" = old-ios ]; then
+            # old-v54 keeps the active profile, the slot and unrelated files. Charge only its removal set.
+            for file in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+                [ -e "$file" ] || [ -L "$file" ] || continue
+                case "$file" in *'
+'*) return 1 ;; esac
+                case "${file##*/}" in
+                    root|disks|.removing-root|.removing-disks) printf 'old-ios %s\n' "$file"; continue ;;
+                    firmware)
+                        if [ -d "$file" ] && mine "$file"; then
+                            for fw in "$file"/* "$file"/.[!.]* "$file"/..?*; do
+                                [ -e "$fw" ] || [ -L "$fw" ] || continue
+                                case "$fw" in *'
+'*) return 1 ;; esac
+                                group=other
+                                if [ -f "$fw" ] && [ ! -L "$fw" ] && [ "${fw##*/}" != profile.toml ]; then group=old-ios; fi
+                                printf '%s %s\n' "$group" "$fw"
+                            done
+                            continue
+                        fi ;;
+                esac
+                printf 'other %s\n' "$file"
+            done
+            continue
+        fi
+        printf '%s %s\n' "$id" "$entry"
+    done
+    guest="$T/data/local/tmp/oneos-ios"
+    if [ -d "$guest" ] && [ ! -L "$guest" ]; then
+        for entry in "$guest"/* "$guest"/.[!.]*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            case "$entry" in *'
+'*) return 1 ;; esac
+            if [ "${entry##*/}" = .gunyah-start ]; then printf 'other %s\n' "$entry"
+            else printf 'gunyah %s\n' "$entry"; fi
         done
-    } | {
-        plan=$(cat)
-        [ -n "$plan" ] || exit 0
-        { printf '%s\n==\n' "$plan"; du -sk $(printf '%s\n' "$plan" | sed 's/^[^ ]* //') 2>/dev/null; } | awk '
-            $0 == "==" { sizes = 1; next }
-            !sizes { of[$2] = $1; if (!($1 in kb)) { kb[$1] = 0; order[++n] = $1 }; next }
-            $2 in of { kb[of[$2]] += $1 }
-            END { for (i = 1; i <= n; i++) printf "@@RESULT storage-item %s %.0f\n", order[i], kb[order[i]] }'
-    }
+    fi
+    work="$T/data/local/tmp/.oneos-ios.prepare"
+    if [ -e "$work" ] || [ -L "$work" ]; then printf 'gunyah %s\n' "$work"; fi
+}
+
+# One du keeps sparse allocations and hard links accurate. Charge shared blocks to the files being kept
+# first, even if the image is linked from make/inputs or the Gunyah guest. A failed du is not zero usage.
+storage_show() {
+    stage_ok
+    say "@@STEP Measuring iOS storage…"
+    for id in "$@"; do
+        case "$id" in
+            image|downloads|old-builds|kernel-backup|ikernel|hosted-data|remove-macos|old-ios|gunyah) ;;
+            *) usage "storage show: unexpected selection" ;;
+        esac
+    done
+    inventory=$(storage_inventory) || refuse "Unexpected name in the iOS stage."
+    plan=$(printf '%s\n' "$inventory" | awk -v picked=" $* " '
+        { key = index(picked, " " $1 " ") ? 1 : 0; rows[key] = rows[key] $0 "\n" }
+        END { printf "%s%s", rows[0], rows[1] }')
+    [ -n "$plan" ] || refuse "No iOS files were found."
+    set --
+    while IFS= read -r row; do set -- "$@" "${row#* }"; done <<EOF
+$plan
+EOF
+    sizes=$(du -sk "$@" 2>/dev/null) || refuse "Could not measure all iOS files. Check again when other tasks finish."
+    { printf '%s\n==\n%s\n' "$plan" "$sizes"; } | awk '
+        $0 == "==" { sizes = 1; next }
+        !sizes { of[substr($0, length($1)+2)] = $1; if (!($1 in kb)) { kb[$1] = 0; order[++n] = $1 }; next }
+        { amount = $1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 in of) kb[of[$0]] += amount }
+        END { for (i = 1; i <= n; i++) printf "@@RESULT storage-item %s %.0f\n", order[i], kb[order[i]] }'
+    key=$(storage_image_key) && is_hex64 "$key" && say "@@RESULT storage-hosted $key"
     free=$(df -k "$T/data/local/tmp" 2>/dev/null | awk 'NR > 1 { v = $(NF - 2) } END { print v }')
     if is_dec "$free"; then say "@@RESULT storage-free $free"; fi
     say "@@OK storage"
 }
 
+# Detach the whole set before the slow deletion. A stopped deletion leaves one ordinary old build
+# for the next cleanup, and the switch sees no half-deleted image.
+storage_drop_image() {
+    retired="$STAGE/image.old-$$"
+    mkdir "$retired" || refuse "Could not set the Hosted XNU image aside."
+    for member in image.conf image.ids image.sha256 image; do
+        if ! mv "$STAGE/$member" "$retired/$member"; then
+            for saved in "$retired"/*; do
+                [ -e "$saved" ] && mv "$saved" "$STAGE/"
+            done
+            rmdir "$retired" 2>/dev/null
+            die "Could not set the Hosted XNU image aside."
+        fi
+    done
+    rm -rf "$retired" || die "The Hosted XNU image was detached. Delete the remaining old build in iOS storage."
+}
+
 storage_clean() {
-    stage_ok
-    session_open && refuse "an iOS session is running: return to One UI first"
-    require_unmounted_stage
-    [ -z "$(tool_pids "")" ] || refuse "a download or build is still running: let it finish or stop it first"
+    storage_idle
     eng=$(conf_engine_read)
+    wanted=" "
+    image_key=
     for id in "$@"; do
+        case "$id" in
+            hosted-image-*)
+                image_key=${id#hosted-image-}
+                is_hex64 "$image_key" || usage "storage clean: invalid image confirmation"
+                storage_verify_native "$image_key"
+                id=image ;;
+            downloads|old-builds|kernel-backup|ikernel|hosted-data|remove-macos) ;;
+            *) usage "storage clean: '$id' cannot be deleted here" ;;
+        esac
         case "$id:$eng" in
             ikernel:ikernel) refuse "iKernel is selected: switch to Hosted XNU before deleting the iKernel installation" ;;
             hosted-data:xnu) refuse "Hosted XNU is selected: switch to iKernel before deleting Hosted XNU data" ;;
+            remove-macos:ikernel) [ "$(guest_os_read)" != macos ] || refuse "Select the iOS guest before removing macOS." ;;
         esac
+        wanted="$wanted$id "
     done
+    plan=$(storage_inventory) || refuse "Unexpected name in the iOS stage."
+    storage_idle
+    [ "$(conf_engine_read)" = "$eng" ] || refuse "The selected engine changed. Check iOS storage again."
+    if [ -n "$image_key" ]; then
+        [ "$(storage_image_key)" = "$image_key" ] || refuse "The image changed. Check iOS storage again."
+    fi
     say "@@STEP Deleting old iOS files…"
-    for id in "$@"; do
-        for p in $(storage_paths "$id"); do
-            rm -rf "$p" || die "could not delete ${p##*/}"
-        done
-    done
+    [ -z "$image_key" ] || storage_drop_image
+    while IFS= read -r row; do
+        [ "${row%% *}" != image ] || continue
+        case "$wanted" in
+            *" ${row%% *} "*) path=${row#* }; rm -rf "$path" || die "could not delete ${path##*/}" ;;
+        esac
+    done <<EOF
+$plan
+EOF
     say "@@OK storage"
+}
+
+do_storage() {
+    action=${1:-}
+    [ $# -gt 0 ] && shift
+    case "$action" in
+        show) storage_show "$@" ;;
+        clean) [ $# -ge 1 ] || usage "storage clean <id>..."; storage_clean "$@" ;;
+        *) usage "storage show [id...]|clean <id>..." ;;
+    esac
 }
 
 # Older runtimes can launch iKernel without a hardware GPU. Only the verified
@@ -2657,6 +2882,8 @@ do_switch() {
     if [ "$ENG_ARG" = gunyah ]; then
         ENGINE=gunyah
         SMODE=""
+    elif [ "$ENG_ARG" = xnu ]; then
+        ENGINE=xnu
     elif [ "$ENG_ARG" = ikernel-metal ] || [ "$ENG_ARG" = ikernel ] || { [ -z "$ENG_ARG" ] && [ "$(conf_engine_read)" = ikernel ]; }; then
         ENGINE=ikernel
         SMODE=takeover
@@ -2666,7 +2893,7 @@ do_switch() {
             GUEST_OS=macos
         fi
     fi
-    # (Exported only for takeover / ikernel: a hosted XNU switch runs with exactly the environment it always had.)
+    # With no explicit engine argument a configured hosted switch keeps its original environment.
     [ -z "$SMODE" ] || { ONEIOS_SESSION_MODE=$SMODE; export ONEIOS_SESSION_MODE; }
     [ -z "$ENGINE" ] || { ONEIOS_ENGINE=$ENGINE; export ONEIOS_ENGINE; }
     [ -z "$GUEST_OS" ] || { ONEIOS_GUEST_OS=$GUEST_OS; export ONEIOS_GUEST_OS; }

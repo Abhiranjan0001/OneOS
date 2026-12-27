@@ -39,6 +39,7 @@ internal object OneiosSwitchConfirm {
     fun show(a: AppCompatActivity, afterUpdate: Boolean = false) {
         val s = OneiosJob.state
         if (s.busy) return OneiosErrors.busy(a, R.string.oneios_running_switch)
+        if (OneiosReporting.refuseForGpu(a)) return
         if (!s.flow.ready && !(s.offered != null && OneiosGunyahPrefs.readyToCheck(a, s.status))) {
             // Root's last check no longer passes (the page shows why): check again instead of asking.
             OneiosJob.refresh(a)
@@ -83,6 +84,7 @@ internal object OneiosSwitchConfirm {
                 isMacos -> a.getString(R.string.oneios_guest_os_switch_note)
                 engine == OneiosEngine.GUNYAH -> a.getString(R.string.oneios_gunyah_prepare_done)
                 updated -> a.getString(R.string.oneios_native_current)
+                s.status?.nativeRootActive == true -> a.getString(R.string.oneios_native_installed, s.status?.nativeVersion, s.status?.nativeBuild)
                 else -> s.flow.imageLine?.let { a.getString(R.string.oneios_switch_note_image, it) }
             },
         )

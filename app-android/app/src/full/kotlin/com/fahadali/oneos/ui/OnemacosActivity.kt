@@ -12,11 +12,13 @@ import android.widget.Button
 import android.widget.LinearLayout
 import com.fahadali.oneos.R
 import com.fahadali.oneos.core.model.OneiosEngine
+import com.fahadali.oneos.core.model.OneiosGpuSupport
 import com.fahadali.oneos.core.root.OnemacosSteps
 import com.fahadali.oneos.core.root.OneiosFlow
 import com.fahadali.oneos.core.root.OneiosStatus
 import com.fahadali.oneos.core.root.OneiosSteps
 import com.fahadali.oneos.session.OneiosConfJob
+import com.fahadali.oneos.session.OneiosGpu
 import com.fahadali.oneos.session.OneiosGunyahPrefs
 import com.fahadali.oneos.session.OneiosJob
 import com.fahadali.oneos.session.OneiosToolJob
@@ -36,6 +38,7 @@ class OnemacosActivity : EdgeToEdgeActivity() {
     private var unsubscribe: (() -> Unit)? = null
     private var started = false
     private var shape: Any? = null
+    private var gpuDialogShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +59,7 @@ class OnemacosActivity : EdgeToEdgeActivity() {
         super.onStart()
         started = true
         shape = null
+        OneiosGpu.ikernelSupport(this)
         val a = OneiosJob.observe { render() }
         val b = OneiosToolJob.observe { render() }
         val c = OneiosConfJob.observeBy({ listOf(it.busy, it.writing, it.lastOp, it.problem) }) { render() }
@@ -104,18 +108,24 @@ class OnemacosActivity : EdgeToEdgeActivity() {
         }
         toolbar.setTitle(getString(R.string.onemacos_short))
         toolbar.expandedSubtitle = subtitle(s, steps)
+        val gpu = gpuUnsupported()
         // Rebuilt only when the page's shape changes, so a byte count never rebuilds a row under the finger.
         val newShape = listOf(
             steps.steps.map { listOf(it.state, it.line, it.reason, it.progress?.phase, it.progress?.percent) },
             s.status, s.job, s.busy, s.flow.next, s.flow.problem, t.busy,
             OneiosConfJob.state.busy, OneiosConfJob.state.lastOp, OneiosConfJob.state.problem,
+            gpu,
         )
         if (newShape != shape) {
             shape = newShape
-            build(s, steps)
+            build(s, steps, gpu)
             invalidateOptionsMenu()
         }
-        bindPrimary(s, t, steps)
+        bindPrimary(s, t, steps, gpu)
+        if (started && gpu != null && !gpuDialogShown) {
+            gpuDialogShown = true
+            OneiosReporting.refuseForIkernelGpu(this, gpu)
+        }
     }
 
     private fun subtitle(s: OneiosJob.State, steps: OnemacosSteps.View): String = steps.running?.let { r ->
@@ -123,13 +133,14 @@ class OnemacosActivity : EdgeToEdgeActivity() {
     } ?: when {
         s.status?.sessionReturning == true -> getString(R.string.oneios_page_sub_returning)
         s.status?.sessionOpen == true -> getString(R.string.oneios_page_sub_open)
+        gpuUnsupported() != null -> getString(R.string.oneios_gpu_unsupported_title)
         steps.done && s.flow.ready -> getString(R.string.oneios_page_sub_ready)
         steps.todo == 1 -> getString(R.string.oneios_page_sub_todo_one)
         steps.todo > 1 -> getString(R.string.oneios_page_sub_todo, steps.todo)
         else -> ""
     }
 
-    private fun build(s: OneiosJob.State, steps: OnemacosSteps.View) {
+    private fun build(s: OneiosJob.State, steps: OnemacosSteps.View, gpu: OneiosGpuSupport.Result.Unsupported?) {
         val column = findViewById<LinearLayout>(R.id.oneios_column)
         column.removeAllViews()
         val st = s.status
@@ -137,7 +148,16 @@ class OnemacosActivity : EdgeToEdgeActivity() {
 
         // On this phone: what the phone holds for macOS, and what stops the switch.
         val state = PrebootCards.section(column, getString(R.string.oneios_page_state))
-        if (!supported()) PrebootCards.row(state, getString(R.string.oneios_not_this_phone_title), getString(R.string.onemacos_not_this_phone))
+        if (gpu != null) {
+            PrebootCards.row(
+                state,
+                getString(R.string.oneios_gpu_unsupported_title),
+                OneiosGpu.ikernelMessage(this, gpu),
+                chevron = true,
+            ) { OneiosReporting.refuseForIkernelGpu(this, gpu) }
+        } else if (!OnemacosSystem.testedHere()) {
+            PrebootCards.row(state, getString(R.string.onemacos_untested_title), getString(R.string.onemacos_not_this_phone))
+        }
         val job = s.job
         if (s.busy && job != null && job != OneiosFlow.Job.PREPARE_MACOS && steps.running == null) {
             PrebootCards.row(state, OneiosActions.runningTitle(this, job), s.message)
@@ -189,13 +209,15 @@ class OnemacosActivity : EdgeToEdgeActivity() {
         }
     }
 
-    private fun supported(): Boolean = OnemacosSystem.supportedHere()
+    private fun gpuUnsupported(): OneiosGpuSupport.Result.Unsupported? = OneiosGpu.ikernelUnsupported(this)
+
+    private fun supported(): Boolean = OnemacosSystem.supported(gpuUnsupported())
 
     /** What a step does when pressed; null when it cannot run now. */
     private fun action(id: OnemacosSteps.Id): (() -> Unit)? {
         val st = OneiosJob.state.status
         if (!supported() || st?.sessionOpen == true || st?.sessionReturning == true) return null
-        return when (id) {
+        val run: (() -> Unit)? = when (id) {
             OnemacosSteps.Id.RUNTIME -> { { OneiosActions.askRuntime(this, picker) } }
             OnemacosSteps.Id.IKERNEL -> when {
                 st?.ikernelReady != true -> { { OneiosActions.download(this, null) } }
@@ -208,17 +230,24 @@ class OnemacosActivity : EdgeToEdgeActivity() {
             OnemacosSteps.Id.MACOS -> if (OneiosJob.canStart()) { { OneiosActions.confirmPrepareMacos(this) } } else null
             OnemacosSteps.Id.SELECT -> if (OneiosConfJob.canWrite()) { { OneiosConfJob.setGuestOs(this, macos = true) } } else null
         }
+        return run?.let { inner -> { OneiosActions.withOnemacosDisclaimer(this, inner) } }
     }
 
     /** The one primary button: the next step, the switch to macOS once every step is done, or the flow's fix. */
-    private fun bindPrimary(s: OneiosJob.State, t: OneiosToolJob.State, steps: OnemacosSteps.View) {
+    private fun bindPrimary(
+        s: OneiosJob.State,
+        t: OneiosToolJob.State,
+        steps: OnemacosSteps.View,
+        gpu: OneiosGpuSupport.Result.Unsupported?,
+    ) {
         val b = findViewById<Button>(R.id.oneios_primary)
         val spinner = findViewById<View>(R.id.oneios_primary_spinner)
         val next = steps.next
         val flowNext = s.flow.next
         var spin = false
         when {
-            !supported() -> set(b, getString(R.string.catalog_not_available), enabled = false)
+            gpu != null && s.status?.sessionOpen != true && s.status?.sessionReturning != true ->
+                set(b, getString(R.string.oneios_gpu_unsupported_title)) { OneiosReporting.refuseForIkernelGpu(this, gpu) }
             t.busy -> set(b, getString(R.string.oneios_page_show_details)) { startActivity(OneiosToolActivity.intent(this)) }
             s.busy || OneiosConfJob.state.writing -> {
                 spin = true
@@ -228,7 +257,9 @@ class OnemacosActivity : EdgeToEdgeActivity() {
                 val act = action(next)
                 set(b, next.title, enabled = act != null) { act?.invoke() }
             }
-            steps.done && flowNext == OneiosFlow.Next.SWITCH -> set(b, getString(R.string.oneios_switch_macos)) { OneiosSwitchConfirm.show(this) }
+            steps.done && flowNext == OneiosFlow.Next.SWITCH -> set(b, getString(R.string.oneios_switch_macos)) {
+                OneiosActions.withOnemacosDisclaimer(this) { OneiosSwitchConfirm.show(this) }
+            }
             else -> {
                 val go = if (OneiosActions.label(this, flowNext) == null) OneiosFlow.Next.CHECK_AGAIN else flowNext
                 set(b, OneiosActions.label(this, go).orEmpty()) { OneiosActions.run(this, go, picker) }
@@ -272,9 +303,21 @@ class OnemacosActivity : EdgeToEdgeActivity() {
     }
 }
 
-/** Where OneMacOS is offered: the Galaxy S24 Ultra (SM-S928*), the phone OneiOS's macOS port targets. */
+/**
+ * OneMacOS runs on iKernel on every phone whose GPU is not refused by [OneiosGpuSupport.evaluateIkernel].
+ * Only the Galaxy S24 Ultra (SM-S928*) is tested on hardware; other eligible phones show a one-time disclaimer first.
+ */
 internal object OnemacosSystem {
-    fun supported(model: String?): Boolean = model?.trim()?.uppercase(java.util.Locale.ROOT)?.startsWith("SM-S928") == true
+    fun testedOn(model: String?): Boolean = model?.trim()?.uppercase(java.util.Locale.ROOT)?.startsWith("SM-S928") == true
 
-    fun supportedHere(): Boolean = supported(Build.MODEL)
+    fun testedHere(): Boolean = testedOn(Build.MODEL)
+
+    fun needsDisclaimer(model: String?, accepted: Boolean): Boolean = !testedOn(model) && !accepted
+
+    fun supported(gpuUnsupported: OneiosGpuSupport.Result.Unsupported?): Boolean = gpuUnsupported == null
+
+    fun supported(facts: OneiosGpuSupport.Facts): Boolean =
+        OneiosGpuSupport.evaluateIkernel(facts) !is OneiosGpuSupport.Result.Unsupported
+
+    fun supportedHere(ctx: android.content.Context): Boolean = supported(OneiosGpu.ikernelUnsupported(ctx))
 }
