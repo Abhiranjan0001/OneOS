@@ -87,6 +87,11 @@ the runtime reported missing `shaderOutputLayer` and 512 compute workgroup invoc
 For the A07 and A24, iOS setup and reporting check the full model code ending in `F` or the exact codename
 listed above. Sharing a GPU family or chip with one of these devices is insufficient to block another device.
 
+The [SCG13](https://github.com/akshaynexus/OneiOS/issues/565) and
+[SM-S9010](https://github.com/akshaynexus/OneiOS/issues/638) Snapdragon S22 reports both list Android
+Vulkan 1.1. The SCG13 log shows Turnip rendering on Adreno 730. For those model, codename and SM8450
+combinations, the app defers to the runtime's hardware Metal test. A failed capability check still blocks startup.
+
 On other models, OneOS also recognizes `ONEIOS_GPU_UNSUPPORTED` from the runtime during status and switch checks.
 Older runtimes must show a specific hardware Metal capability failure, including the clipped
 [Tab A9 refusal](https://github.com/akshaynexus/OneiOS/issues/613). A timeout, missing GPU host, module warning or

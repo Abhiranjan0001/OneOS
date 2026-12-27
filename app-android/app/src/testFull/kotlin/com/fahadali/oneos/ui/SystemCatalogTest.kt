@@ -28,6 +28,8 @@ class SystemCatalogTest {
     @Test fun oneMacOsIsAvailableOnNonS24UltraPhonesWithEligibleGpuAndAsksDisclaimerOnce() {
         for (offer in listOf(Offer.LISTED, Offer.AUTOMATIC)) {
             for (facts in listOf(
+                OneiosGpuSupport.Facts("SCG13", "SCG13", "SM8450", "adreno", "", "1.1.0"),
+                OneiosGpuSupport.Facts("SM-S9010", "r0q", "SM8450", "adreno", "", "1.1.0"),
                 OneiosGpuSupport.Facts("SM-S938B", "pa3q", "SM8750", "adreno", "Adreno 830", "1.3.0"),
                 OneiosGpuSupport.Facts("SM-S948U", "m3q", "SM8850", "adreno", "Adreno 840", "1.3.0"),
                 OneiosGpuSupport.Facts("Pixel 9", "tokay", "Tensor G4", "mali", "Mali-G715", "1.3.0"),

@@ -278,6 +278,19 @@ class OneiosGpuSupportTest {
     }
 
     @Test
+    fun snapdragonS22UsesTheBundledTurnipPreflightWhenAndroidListsVulkan11() {
+        val scg13 = Facts("SCG13", "SCG13", "SM8450", "adreno", "", "1.1.0")
+        val r0q = scg13.copy(model = "SM-S9010", device = "r0q")
+        for (f in listOf(scg13, r0q, r0q.copy(egl = "", soc = "sm8450"))) {
+            assertEquals(f.toString(), Result.Unknown, OneiosGpuSupport.evaluateIkernel(f))
+        }
+        for (f in listOf(
+            r0q.copy(soc = "s5e9925"), r0q.copy(device = "g0q"),
+            r0q.copy(model = "SM-S9010X"), r0q.copy(egl = "mali"), r0q.copy(vulkanVersion = "1.0.0"),
+        )) assertTrue(f.toString(), OneiosGpuSupport.evaluateIkernel(f) is Result.Unsupported)
+    }
+
+    @Test
     fun vulkanParsing() {
         assertEquals(1 to 3, OneiosGpuSupport.vulkanOf("1.3.275"))
         assertNull(OneiosGpuSupport.vulkanOf("1"))

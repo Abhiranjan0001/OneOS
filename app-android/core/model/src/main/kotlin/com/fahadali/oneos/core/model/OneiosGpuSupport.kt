@@ -229,11 +229,19 @@ object OneiosGpuSupport {
         return if (known) Result.Supported else Result.Unknown
     }
 
-    /**
-     * Stricter GPU check for iKernel and OneMacOS: refuses everything refused by [evaluate] plus hosted-only /
-     * unsupported iKernel GPUs (Galaxy A55 Xclipse 530, Galaxy A56 Xclipse 540, Galaxy A35 Mali-G68, their SoCs)
-     * and any GPU reporting a Vulkan version below 1.3.
-     */
+    // Android reports its system driver. The two S22 reports (#565, #638) advertise Vulkan 1.1,
+    // but #565 rendered with the bundled Turnip driver. Let the live Metal check decide on these phones.
+    private fun usesS22Turnip(f: Facts): Boolean {
+        if (!f.soc.trim().equals("SM8450", ignoreCase = true)) return false
+        val device = f.device.trim().lowercase(Locale.ROOT)
+        return when (f.model.trim().uppercase(Locale.ROOT)) {
+            "SCG13" -> device == "scg13"
+            "SM-S9010" -> device == "r0q"
+            else -> false
+        }
+    }
+
+    /** Includes hosted-only GPUs and the Vulkan floor for phones that use the system driver. */
     fun evaluateIkernel(f: Facts): Result {
         val base = evaluate(f)
         if (base is Result.Unsupported) return base
@@ -249,6 +257,7 @@ object OneiosGpuSupport {
         }
         if (vulkanTooOld(f.vulkanVersion) == true) {
             val (major, minor) = vulkanOf(f.vulkanVersion)!!
+            if (major == 1 && minor == 1 && usesS22Turnip(f)) return Result.Unknown
             val name = f.gpuRenderer.trim().ifEmpty { f.egl.trim() }.ifEmpty { "GPU" }
             val gpu = listOf(name, f.soc.trim()).filter { it.isNotEmpty() }.joinToString(", ")
             return Result.Unsupported(gpu, Kind.OLD_VULKAN, "$major.$minor")
