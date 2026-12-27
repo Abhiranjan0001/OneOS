@@ -505,7 +505,10 @@
     <string name="onemacos_title">macOS 27 (OneMacOS)</string>
     <string name="onemacos_name" translatable="false">OneMacOS</string>
     <string name="onemacos_short">macOS 27</string>
-    <string name="onemacos_not_this_phone">OneMacOS runs only on the Galaxy S24 Ultra for now.</string>
+    <string name="onemacos_not_this_phone">OneMacOS is tested on the Galaxy S24 Ultra. On this phone it is experimental and untested.</string>
+    <string name="onemacos_untested_title">OneMacOS on this phone</string>
+    <string name="onemacos_untested_message">OneMacOS has only been tested on the Galaxy S24 Ultra so far. On other phones it is experimental and may fail to boot, miss hardware features, or fail to return cleanly to One UI. Volume Up + Volume Down for 3 seconds brings One UI back (or restarts the phone into One UI).</string>
+    <string name="onemacos_untested_accept">I understand, continue</string>
     <string name="onemacos_conf_failed">xnuhost.conf was not changed</string>
     <string name="onemacos_not_ready">Not ready to switch</string>
     <string name="onemacos_ready_line">Every step is done. The next switch starts macOS in Android takeover. Volume Up + Volume Down for 3 seconds brings One UI back.</string>

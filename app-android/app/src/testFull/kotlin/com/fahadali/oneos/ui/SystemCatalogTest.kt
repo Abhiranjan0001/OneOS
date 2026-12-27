@@ -2,6 +2,7 @@ package com.fahadali.oneos.ui
 
 import com.fahadali.oneos.R
 import com.fahadali.oneos.core.model.Images
+import com.fahadali.oneos.core.model.OneiosGpuSupport
 import com.fahadali.oneos.core.model.OneiosSystem.Offer
 import com.fahadali.oneos.core.model.SystemFamily
 import com.fahadali.oneos.core.root.RootScript.Verb
@@ -24,21 +25,47 @@ class SystemCatalogTest {
         assertNull(SystemCatalog.selected(empty, "IOS"))
     }
 
-    @Test fun oneMacOsStaysVisibleWithoutGrantingSetupOnOtherPhones() {
+    @Test fun oneMacOsIsAvailableOnNonS24UltraPhonesWithEligibleGpuAndAsksDisclaimerOnce() {
         for (offer in listOf(Offer.LISTED, Offer.AUTOMATIC)) {
-            for (model in listOf("SM-S938B", "SM-S948U", "Pixel 9", null)) {
-                val cards = defaults(offer, OnemacosSystem.supported(model))
+            for (facts in listOf(
+                OneiosGpuSupport.Facts("SM-S938B", "pa3q", "SM8750", "adreno", "Adreno 830", "1.3.0"),
+                OneiosGpuSupport.Facts("SM-S948U", "m3q", "SM8850", "adreno", "Adreno 840", "1.3.0"),
+                OneiosGpuSupport.Facts("Pixel 9", "tokay", "Tensor G4", "mali", "Mali-G715", "1.3.0"),
+            )) {
+                assertTrue(OnemacosSystem.supported(facts))
+                assertFalse(OnemacosSystem.testedOn(facts.model))
+                assertTrue(OnemacosSystem.needsDisclaimer(facts.model, accepted = false))
+                assertFalse(OnemacosSystem.needsDisclaimer(facts.model, accepted = true))
+                val cards = defaults(offer, OnemacosSystem.supported(facts))
                 assertEquals(listOf(Platform.IOS, Platform.MACOS), cards.map { it.platform })
-                assertTrue(cards.first().supported)
-                assertFalse(cards.last().supported)
-                assertEquals(0, SystemCatalog.selected(cards, "MACOS"))
+                assertTrue(cards.all { it.supported })
+                assertEquals(1, SystemCatalog.selected(cards, "MACOS"))
             }
         }
     }
 
-    @Test fun supportedModelsCanStillOpenOneMacOsAndRestoreItsCard() {
+    @Test fun oneMacOsStaysVisibleButRefusedOnUnsupportedIkernelGpus() {
+        for (facts in listOf(
+            OneiosGpuSupport.Facts("SM-A556E", "a55x", "s5e8845", "samsung", "Samsung Xclipse 530", "1.3.0"),
+            OneiosGpuSupport.Facts("SM-A346E", "a34x", "MT6877", "mali", "Mali-G68 MC4", "1.3.0"),
+            OneiosGpuSupport.Facts("SM-A165F", "a16", "MT6789", "mali", "Mali-G57 MC2", "1.3.0"),
+            OneiosGpuSupport.Facts("SM-S921B", "e1s", "s5e9945", "samsung", "", "1.1.0"),
+        )) {
+            assertFalse(OnemacosSystem.supported(facts))
+            val cards = defaults(Offer.LISTED, OnemacosSystem.supported(facts))
+            assertEquals(listOf(Platform.IOS, Platform.MACOS), cards.map { it.platform })
+            assertTrue(cards.first().supported)
+            assertFalse(cards.last().supported)
+            assertEquals(0, SystemCatalog.selected(cards, "MACOS"))
+        }
+    }
+
+    @Test fun galaxyS24UltraNeedsNoDisclaimerAndRestoresOneMacOsCard() {
         for (model in listOf("SM-S928B", "SM-S928U1", " sm-s928w ")) {
-            val cards = defaults(macos = OnemacosSystem.supported(model))
+            assertTrue(OnemacosSystem.testedOn(model))
+            assertFalse(OnemacosSystem.needsDisclaimer(model, accepted = false))
+            val facts = OneiosGpuSupport.Facts(model, "e3q", "SM8650", "adreno", "Adreno 750", "1.3.0")
+            val cards = defaults(macos = OnemacosSystem.supported(facts))
             assertEquals(listOf(Platform.IOS, Platform.MACOS), cards.map { it.platform })
             assertTrue(cards.all { it.supported })
             assertEquals(1, SystemCatalog.selected(cards, "MACOS"))

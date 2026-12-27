@@ -23,6 +23,7 @@ class OneiosGpuSupportTest {
         assertTrue(u.message.contains("iOS cannot run"))
         assertTrue(u.message.contains("OneiOS #549"))
         assertTrue(u.message.contains("no report is needed"))
+        assertTrue(u.message.contains("OpenCode, Claude, or Codex"))
     }
 
     @Test
@@ -215,6 +216,38 @@ class OneiosGpuSupportTest {
             soc = SocProps(manufacturer = "Samsung", model = "s5e8825", platform = "s5e8825", egl = "mali"),
         ).copy(vulkanVersion = "1.1.0")
         assertEquals(504, OneiosGpuSupport.unsupported(a33)?.issue)
+    }
+
+    @Test
+    fun ikernelRefusesGalaxyA55A56A35UnsupportedMaliAndOldVulkan() {
+        for ((facts, expectedGpu) in listOf(
+            Facts("SM-A556E", "a55x", "s5e8845", "samsung", "Samsung Xclipse 530", "1.3.0") to "Galaxy A55",
+            Facts("SM-A556B", "a55x", "s5e8845", "", "", null) to "Galaxy A55",
+            Facts("", "", "s5e8845", "", "", "1.3.0") to "Xclipse 530",
+            Facts("SM-A566B", "a56x", "s5e8855", "samsung", "Samsung Xclipse 540", "1.3.0") to "Galaxy A56",
+            Facts("SM-A356B", "a35x", "s5e8835", "mali", "Mali-G68", "1.3.0") to "Galaxy A35",
+            Facts("SM-A346E", "a34x", "MT6877", "mali", "Mali-G68 MC4", "1.3.0") to "Galaxy A34",
+            Facts("SM-A165F", "a16", "MT6789", "mali", "Mali-G57 MC2", "1.3.0") to "Galaxy A16",
+            Facts("SM-S921B", "e1s", "s5e9945", "samsung", "", "1.1.0") to "1.1",
+        )) {
+            val r = OneiosGpuSupport.evaluateIkernel(facts)
+            assertTrue("expected iKernel GPU refusal for $facts, got $r", r is Result.Unsupported)
+            val u = r as Result.Unsupported
+            assertTrue("expected $expectedGpu in ${u.ikernelMessage}", u.gpu.contains(expectedGpu) || u.ikernelMessage.contains(expectedGpu))
+            assertTrue(u.ikernelMessage.contains("not supported yet"))
+            assertTrue(u.ikernelMessage.contains("OpenCode, Claude, or Codex"))
+        }
+        for (facts in listOf(
+            Facts("SM-S928B", "e3q", "SM8650", "adreno", "Adreno (TM) 750", "1.3.0"),
+            Facts("SM-S938B", "pa3q", "SM8750", "adreno", "Adreno (TM) 830", "1.3.0"),
+            Facts("SM-S948U", "m3q", "SM8850", "adreno", "Adreno (TM) 840", "1.3.0"),
+            Facts("Pixel 9", "tokay", "Tensor G4", "mali", "Mali-G715", "1.3.0"),
+        )) {
+            assertFalse(
+                "expected iKernel GPU eligible for $facts",
+                OneiosGpuSupport.evaluateIkernel(facts) is Result.Unsupported,
+            )
+        }
     }
 
     @Test

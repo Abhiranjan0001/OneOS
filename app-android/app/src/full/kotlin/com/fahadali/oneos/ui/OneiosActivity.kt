@@ -56,6 +56,7 @@ class OneiosActivity : EdgeToEdgeActivity() {
     private var telemetryPrompt: AlertDialog? = null
     private var ikernelPrompt: AlertDialog? = null
     private var whatsNewPrompt: AlertDialog? = null
+    private var gpuDialogShown = false
 
     /** The checklist's rows by step, rebound in place for a byte count (rebuilt only when the page's shape changes). */
     private val rows = HashMap<OneiosSteps.Id, View>()
@@ -207,6 +208,11 @@ class OneiosActivity : EdgeToEdgeActivity() {
             for (step in steps.steps) rows[step.id]?.let { bindStep(it, step) }
         }
         bindPrimary(s, t, steps)
+        val gpu = OneiosJob.gpuUnsupported
+        if (started && gpu != null && !gpuDialogShown && st?.sessionOpen != true && st?.sessionReturning != true) {
+            gpuDialogShown = true
+            OneiosReporting.refuseForGpu(this, gpu)
+        }
         ticker.removeCallbacks(returnRecheck)
         if (started && !s.busy && !t.busy && st?.sessionReturning == true) {
             ticker.postDelayed(returnRecheck, 3000)
@@ -566,9 +572,11 @@ class OneiosActivity : EdgeToEdgeActivity() {
                 spin = true
                 set(b, s.job?.let { OneiosActions.runningTitle(this, it) } ?: getString(R.string.oneios_page_working), enabled = false)
             }
-            // OneiOS #549: a GPU iOS cannot run on: no setup step and no switch (the card above says why).
+            // OneiOS #549: a GPU iOS cannot run on: no setup step and no switch (tapping shows the GPU error dialog).
             OneiosJob.gpuUnsupported != null && s.status?.sessionOpen != true && s.status?.sessionReturning != true ->
-                set(b, getString(R.string.oneios_gpu_unsupported_title), enabled = false)
+                set(b, getString(R.string.oneios_gpu_unsupported_title)) {
+                    OneiosReporting.refuseForGpu(this, OneiosJob.gpuUnsupported)
+                }
             s.offered != null && OneiosGunyahPrefs.readyToCheck(this, s.status) ->
                 set(b, getString(R.string.oneios_switch)) { OneiosSwitchConfirm.show(this) }
             next != null -> {

@@ -16,6 +16,7 @@ import com.fahadali.oneos.core.root.OneiosStatus
  */
 object OneiosGpu {
     @Volatile private var cached: OneiosGpuSupport.Result? = null
+    @Volatile private var cachedIkernel: OneiosGpuSupport.Result? = null
     @Volatile private var preflight: OneiosGpuSupport.Result.Unsupported? = null
 
     fun facts(ctx: Context): OneiosGpuSupport.Facts {
@@ -38,6 +39,9 @@ object OneiosGpu {
     fun support(ctx: Context): OneiosGpuSupport.Result =
         cached ?: runCatching { OneiosGpuSupport.evaluate(facts(ctx)) }.getOrDefault(OneiosGpuSupport.Result.Unknown).also { cached = it }
 
+    fun ikernelSupport(ctx: Context): OneiosGpuSupport.Result =
+        cachedIkernel ?: runCatching { OneiosGpuSupport.evaluateIkernel(facts(ctx)) }.getOrDefault(OneiosGpuSupport.Result.Unknown).also { cachedIkernel = it }
+
     // A new check (including a changed runtime or driver) supersedes the previous Metal verdict.
     // Only current root replies can set it. Old reports and user-entered text are never device facts.
     fun checked(status: OneiosStatus) {
@@ -55,14 +59,30 @@ object OneiosGpu {
     /** The refusal from the last read only (never reads; for the main thread before the first check). */
     fun unsupportedCached(): OneiosGpuSupport.Result.Unsupported? = cached as? OneiosGpuSupport.Result.Unsupported ?: preflight
 
+    /** The iKernel / OneMacOS GPU refusal, or null when this phone's GPU is not refused for iKernel. */
+    fun ikernelUnsupported(ctx: Context): OneiosGpuSupport.Result.Unsupported? =
+        ikernelSupport(ctx) as? OneiosGpuSupport.Result.Unsupported ?: preflight
+
+    /** The iKernel / OneMacOS GPU refusal from the last read only. */
+    fun ikernelUnsupportedCached(): OneiosGpuSupport.Result.Unsupported? =
+        cachedIkernel as? OneiosGpuSupport.Result.Unsupported ?: preflight
+
+    private fun reasonText(ctx: Context, u: OneiosGpuSupport.Result.Unsupported): String = when (u.kind) {
+        OneiosGpuSupport.Kind.NO_DEVICE -> ctx.getString(R.string.oneios_gpu_reason_no_device, u.vulkan ?: "1.3")
+        OneiosGpuSupport.Kind.MISSING_FEATURES -> ctx.getString(R.string.oneios_gpu_reason_features)
+        OneiosGpuSupport.Kind.OLD_VULKAN -> ctx.getString(R.string.oneios_gpu_reason_vulkan, u.vulkan ?: "?")
+        OneiosGpuSupport.Kind.IKERNEL_UNSUPPORTED -> ctx.getString(R.string.oneios_gpu_reason_ikernel)
+    }
+
     /** The refusal in the app's language: what, why, that iOS cannot run, where it is tracked, and that no report is needed. */
     fun message(ctx: Context, u: OneiosGpuSupport.Result.Unsupported): String {
         if (u.gpu.isEmpty()) return ctx.getString(R.string.oneios_gpu_runtime_message, u.trackingIssue)
-        val why = when (u.kind) {
-            OneiosGpuSupport.Kind.NO_DEVICE -> ctx.getString(R.string.oneios_gpu_reason_no_device, u.vulkan ?: "1.3")
-            OneiosGpuSupport.Kind.MISSING_FEATURES -> ctx.getString(R.string.oneios_gpu_reason_features)
-            OneiosGpuSupport.Kind.OLD_VULKAN -> ctx.getString(R.string.oneios_gpu_reason_vulkan, u.vulkan ?: "?")
-        }
-        return ctx.getString(R.string.oneios_gpu_unsupported_message, u.gpu, why, u.trackingIssue)
+        return ctx.getString(R.string.oneios_gpu_unsupported_message, u.gpu, reasonText(ctx, u), u.trackingIssue)
+    }
+
+    /** The refusal in the app's language for iKernel / OneMacOS. */
+    fun ikernelMessage(ctx: Context, u: OneiosGpuSupport.Result.Unsupported): String {
+        if (u.gpu.isEmpty()) return ctx.getString(R.string.oneios_gpu_ikernel_runtime_message, u.trackingIssue)
+        return ctx.getString(R.string.oneios_gpu_ikernel_unsupported_message, u.gpu, reasonText(ctx, u))
     }
 }

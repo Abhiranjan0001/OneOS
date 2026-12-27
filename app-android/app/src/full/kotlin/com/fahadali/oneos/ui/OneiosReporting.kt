@@ -230,6 +230,25 @@ object OneiosReporting {
         return true
     }
 
+    /**
+     * Error dialog for iKernel / OneMacOS when this phone's GPU is not supported by iKernel yet
+     * (Galaxy A55 Xclipse 530, unsupported Mali GPUs, Vulkan < 1.3, or a confirmed hardware Metal refusal).
+     */
+    internal fun refuseForIkernelGpu(a: Activity, refusal: OneiosGpuSupport.Result.Unsupported? = null): Boolean {
+        val u = OneiosGpu.ikernelUnsupported(a) ?: refusal ?: return false
+        if (a.isFinishing || a.isDestroyed) return true
+        AlertDialog.Builder(a)
+            .setTitle(R.string.oneios_gpu_unsupported_title)
+            .setMessage(OneiosGpu.ikernelMessage(a, u))
+            .setPositiveButton(R.string.oneios_gpu_view_logs) { _, _ -> a.startActivity(OneiosLogsActivity.intent(a)) }
+            .setNeutralButton(a.getString(R.string.oneios_gpu_open_issue, u.trackingIssue)) { _, _ ->
+                openUrl(a, "https://github.com/${OneiosIssueThread.REPO}/issues/${u.trackingIssue}")
+            }
+            .setNegativeButton(R.string.setup_close, null)
+            .show()
+        return true
+    }
+
     private fun OneiosReportDraft.Prefill.gpuRefusal() = OneiosGpuSupport.metalRefusal(broken, works, changed)
 
     internal fun summary(ctx: Context): String = OneiosGpu.unsupportedCached()?.let {

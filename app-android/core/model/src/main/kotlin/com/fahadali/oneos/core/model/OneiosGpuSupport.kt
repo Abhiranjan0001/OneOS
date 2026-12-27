@@ -30,6 +30,9 @@ object OneiosGpuSupport {
 
         /** The GPU's Vulkan version is below [MIN_VULKAN_MAJOR].[MIN_VULKAN_MINOR]. */
         OLD_VULKAN,
+
+        /** The GPU is not supported by iKernel / hardware Metal yet (e.g. Exynos Xclipse 530/540). */
+        IKERNEL_UNSUPPORTED,
     }
 
     /**
@@ -72,12 +75,20 @@ object OneiosGpuSupport {
                     Kind.MISSING_FEATURES -> "the GPU does not meet the Vulkan requirements for hardware Metal"
                     Kind.OLD_VULKAN -> "it reports Vulkan ${vulkan ?: "below $MIN_VULKAN_MAJOR.$MIN_VULKAN_MINOR"}, " +
                         "below the Vulkan $MIN_VULKAN_MAJOR.$MIN_VULKAN_MINOR hardware Metal needs"
+                    Kind.IKERNEL_UNSUPPORTED -> "its GPU is not supported by iKernel yet"
                 }
 
             /** The whole refusal in English: what, why, that iOS cannot run, where it is tracked, and no report. */
             val message: String
                 get() = "GPU acceleration is not supported on this device" + (if (gpu.isEmpty()) ". " else " ($gpu). ") +
-                    "iOS cannot run here because $reason. OneiOS #$trackingIssue tracks this limitation and no report is needed."
+                    "iOS cannot run here because $reason. OneiOS #$trackingIssue tracks this limitation and no report is needed. " +
+                    "This GPU is not supported yet; please port it yourself with OpenCode, Claude, or Codex if you want."
+
+            /** Refusal wording for iKernel / OneMacOS. */
+            val ikernelMessage: String
+                get() = "GPU acceleration is not supported on this device" + (if (gpu.isEmpty()) ". " else " ($gpu). ") +
+                    "iKernel and OneMacOS cannot run here yet because $reason. " +
+                    "This GPU is not supported yet; please port it yourself with OpenCode, Claude, or Codex if you want."
         }
     }
 
@@ -88,7 +99,7 @@ object OneiosGpuSupport {
         val label: String,
         val gpu: String,
         val kind: Kind,
-        val issue: Int,
+        val issue: Int? = null,
     ) {
         fun matches(model: String, device: String): Boolean {
             val m = model.trim().uppercase(Locale.ROOT).removePrefix("SAMSUNG ")
@@ -159,6 +170,23 @@ object OneiosGpuSupport {
     /** Chips whose only GPU is a Mali, for a phone whose `ro.hardware.egl` is empty. Exynos 1480 and up are Xclipse. */
     private val MALI_SOCS = setOf("mt6769", "mt6789", "s5e8825")
 
+    /** Additional phones whose GPU is not supported by iKernel / OneMacOS yet (hosted-only or missing iKernel GPU support). */
+    val IKERNEL_KNOWN: List<Known> = listOf(
+        Known(listOf("SM-A556"), listOf("a55x"), "Galaxy A55", "Xclipse 530, Exynos 1480", Kind.IKERNEL_UNSUPPORTED, null),
+        Known(listOf("SM-A566"), listOf("a56x"), "Galaxy A56", "Xclipse 540, Exynos 1580", Kind.IKERNEL_UNSUPPORTED, null),
+        Known(listOf("SM-A356"), listOf("a35x"), "Galaxy A35", "Mali-G68, Exynos 1380", Kind.MISSING_FEATURES, null),
+    )
+
+    /** SoCs whose GPU is known not to be supported by iKernel yet when model/device didn't match [KNOWN] or [IKERNEL_KNOWN]. */
+    private val IKERNEL_UNSUPPORTED_SOCS: Map<String, Pair<String, Kind>> = mapOf(
+        "s5e8845" to ("Xclipse 530, Exynos 1480" to Kind.IKERNEL_UNSUPPORTED),
+        "s5e8855" to ("Xclipse 540, Exynos 1580" to Kind.IKERNEL_UNSUPPORTED),
+        "s5e8835" to ("Mali-G68, Exynos 1380" to Kind.MISSING_FEATURES),
+        "s5e8825" to ("Mali-G68, Exynos 1280" to Kind.OLD_VULKAN),
+        "mt6789" to ("Mali-G57 MC2, MT6789" to Kind.MISSING_FEATURES),
+        "mt6769" to ("Mali-G52 MC2, MT6769" to Kind.NO_DEVICE),
+    )
+
     /** The Vulkan version as (major, minor), or null when it is missing or not a version. */
     fun vulkanOf(version: String?): Pair<Int, Int>? {
         val parts = version?.trim()?.split('.') ?: return null
@@ -196,6 +224,33 @@ object OneiosGpuSupport {
         if (mali) return Result.Unknown
         val known = f.egl.isNotBlank() || f.gpuRenderer.isNotBlank() || vulkanOf(f.vulkanVersion) != null
         return if (known) Result.Supported else Result.Unknown
+    }
+
+    /**
+     * Stricter GPU check for iKernel and OneMacOS: refuses everything refused by [evaluate] plus hosted-only /
+     * unsupported iKernel GPUs (Galaxy A55 Xclipse 530, Galaxy A56 Xclipse 540, Galaxy A35 Mali-G68, their SoCs)
+     * and any GPU reporting a Vulkan version below 1.3.
+     */
+    fun evaluateIkernel(f: Facts): Result {
+        val base = evaluate(f)
+        if (base is Result.Unsupported) return base
+        val vk = vulkanOf(f.vulkanVersion)?.let { "${it.first}.${it.second}" }
+        IKERNEL_KNOWN.firstOrNull { it.matches(f.model, f.device) }?.let { k ->
+            return Result.Unsupported("${k.label}: ${k.gpu}", k.kind, vk, k.issue)
+        }
+        val soc = f.soc.trim().lowercase(Locale.ROOT)
+        if (soc.isNotEmpty()) {
+            IKERNEL_UNSUPPORTED_SOCS.entries.firstOrNull { (prefix, _) -> soc.startsWith(prefix) }?.let { (_, info) ->
+                return Result.Unsupported(info.first, info.second, vk)
+            }
+        }
+        if (vulkanTooOld(f.vulkanVersion) == true) {
+            val (major, minor) = vulkanOf(f.vulkanVersion)!!
+            val name = f.gpuRenderer.trim().ifEmpty { f.egl.trim() }.ifEmpty { "GPU" }
+            val gpu = listOf(name, f.soc.trim()).filter { it.isNotEmpty() }.joinToString(", ")
+            return Result.Unsupported(gpu, Kind.OLD_VULKAN, "$major.$minor")
+        }
+        return base
     }
 
     /** The facts of [d] ([DeviceFacts.vulkanVersion] read by the app's probe). */

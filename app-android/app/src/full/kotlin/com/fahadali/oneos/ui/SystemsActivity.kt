@@ -648,7 +648,7 @@ class SystemsFragment : Fragment() {
         val maintenance = rememberedImage?.let { ImageMaintenance.message(ctx, it, check.result) }
         val pickedId = if (picked != null) FixActions.pickedImage(ctx, p)?.id else null
         val settingUpId = prep.image?.id?.takeIf { prep.busy }
-        val entries = SystemCatalog.cards(offer, OnemacosSystem.supportedHere(), androidRoms) {
+        val entries = SystemCatalog.cards(offer, OnemacosSystem.supportedHere(ctx), androidRoms) {
             androidCards(p?.images().orEmpty(), setUpId, rememberedImage, st?.oldImages?.values.orEmpty())
         }
         val selected = CarouselSelection.selected(ctx, entries)
@@ -896,11 +896,19 @@ class SystemsFragment : Fragment() {
             }
             val open = View.OnClickListener {
                 // Set up, Show progress and Open all land on the system's page since the redesign of 2026-11-25: its checklist is the setup.
-                CarouselSelection.remember(ctx, entry.key)
-                startActivity(when (entry.platform) {
-                    Platform.MACOS -> OnemacosActivity.intent(ctx)
-                    Platform.IOS -> OneiosActivity.intent(ctx)
-                })
+                when (entry.platform) {
+                    Platform.MACOS -> {
+                        val host = activity as? androidx.appcompat.app.AppCompatActivity ?: return@OnClickListener
+                        OneiosActions.withOnemacosDisclaimer(host) {
+                            CarouselSelection.remember(ctx, entry.key)
+                            startActivity(OnemacosActivity.intent(ctx))
+                        }
+                    }
+                    Platform.IOS -> {
+                        CarouselSelection.remember(ctx, entry.key)
+                        startActivity(OneiosActivity.intent(ctx))
+                    }
+                }
             }
             v.findViewById<Button>(R.id.systems_primary).apply {
                 setText(label)
@@ -1072,6 +1080,10 @@ class SystemsFragment : Fragment() {
     }
 
     private fun showUnsupported(entry: CatalogEntry) {
+        if (entry.platform == Platform.MACOS) {
+            val host = activity
+            if (host != null && OneiosReporting.refuseForIkernelGpu(host)) return
+        }
         val message = when (entry.platform) {
             Platform.MACOS -> getString(R.string.onemacos_not_this_phone)
             else -> getString(R.string.catalog_unsupported_message, entry.name, profile?.label ?: getString(R.string.catalog_this_phone))

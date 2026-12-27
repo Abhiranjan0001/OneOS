@@ -21,7 +21,9 @@ import com.fahadali.oneos.core.root.OneiosCorefp
 import com.fahadali.oneos.core.root.OneiosFlow
 import com.fahadali.oneos.core.root.OneiosRoot
 import com.fahadali.oneos.core.root.OneiosStatus
+import com.fahadali.oneos.session.OnemacosPrefs
 import com.fahadali.oneos.session.OneiosConfJob
+import com.fahadali.oneos.session.OneiosGpu
 import com.fahadali.oneos.session.OneiosGunyahPrefs
 import com.fahadali.oneos.session.OneiosIkernelPrefs
 import com.fahadali.oneos.session.OneiosJob
@@ -233,6 +235,24 @@ internal object OneiosActions {
             .show()
     }
 
+    /**
+     * Runs [go] once the user accepts the one-time OneMacOS disclaimer on phones other than the Galaxy S24 Ultra.
+     * Refuses with the GPU-not-supported dialog first if this phone's GPU is not supported by iKernel yet.
+     */
+    fun withOnemacosDisclaimer(a: AppCompatActivity, go: () -> Unit) {
+        if (OneiosReporting.refuseForIkernelGpu(a)) return
+        if (!OnemacosPrefs.needsDisclaimer(a)) return go()
+        AlertDialog.Builder(a)
+            .setTitle(R.string.onemacos_untested_title)
+            .setMessage(R.string.onemacos_untested_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.onemacos_untested_accept) { _, _ ->
+                OnemacosPrefs.acceptDisclaimer(a)
+                go()
+            }
+            .show()
+    }
+
     fun askPrepareGunyah(a: AppCompatActivity, st: OneiosStatus?) {
         val no = gunyahBlock(st) ?: return withGunyahDisclaimer(a) { confirmPrepareGunyah(a) }
         OneiosErrors.show(a, R.string.oneios_error_engine, a.getString(no), R.string.oneios_engine_unavailable_toast, allowReport = false)
@@ -298,7 +318,9 @@ internal object OneiosActions {
             OneiosConfJob.setEngine(a, OneiosEngine.XNU)
         }
         val ikernelOption = pair(a, ikernelTitle, ikernelLine) to {
-            if (!available) {
+            if (OneiosReporting.refuseForIkernelGpu(a)) {
+                Unit
+            } else if (!available) {
                 OneiosErrors.show(a, R.string.oneios_error_engine, a.getString(R.string.oneios_engine_ikernel_missing), R.string.oneios_engine_unavailable_toast, allowReport = false)
             } else {
                 OneiosGunyahPrefs.pickConfEngine(a)
@@ -358,10 +380,12 @@ internal object OneiosActions {
                 OneiosConfJob.setGuestOs(a, macos = false)
             },
             pair(a, macosTitle, macosLine) to {
-                if (st.macosRootReady) {
-                    OneiosConfJob.setGuestOs(a, macos = true)
-                } else {
-                    confirmPrepareMacos(a)
+                withOnemacosDisclaimer(a) {
+                    if (st.macosRootReady) {
+                        OneiosConfJob.setGuestOs(a, macos = true)
+                    } else {
+                        confirmPrepareMacos(a)
+                    }
                 }
             },
         )
@@ -370,6 +394,7 @@ internal object OneiosActions {
 
     /** Asks before preparing `$STAGE/ikernel-macos-root` via `OneiosRoot.Verb.PREPARE_MACOS`. */
     fun confirmPrepareMacos(a: AppCompatActivity) {
+        if (OneiosReporting.refuseForIkernelGpu(a)) return
         if (!OneiosJob.canStart() || OneiosToolJob.state.busy) return OneiosErrors.busy(a, R.string.oneios_macos_prepare)
         val input = EditText(a).apply {
             hint = a.getString(R.string.oneios_macos_prepare_ipsw_hint)
